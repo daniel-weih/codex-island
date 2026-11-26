@@ -8,7 +8,7 @@ Account details, usage, and the thread index come from read-only endpoints expos
 
 ## Automatic model and credit configuration
 
-Open **Models & credit configuration → Configure** in island settings. The app reads the official credit-rate page and the local Codex `model/list` catalog without calling a model or consuming credits. Automatic updates default to every **7 days**, adjustable from 1 to 365 days, with an **Update now** action. Due checks run once a minute, at launch, and after wake while the app is running; failures retain valid data and retry after one hour.
+Open **Models & credit configuration → Configure** in island settings. The app reads the official credit rates, local Codex `model/list` catalog, and Artificial Analysis (AA) scores without calling a model or consuming credits. Automatic updates default to every **7 days**, adjustable from 1 to 365 days, with an **Update now** action. The app checks at launch, on wake, and once a minute while running. A failed scheduled refresh starts the next configured interval, which survives a restart. An early manual refresh starts a new interval on success and preserves the existing schedule on failure.
 
 The writable configuration is `~/Library/Application Support/CodexIsland/CodexConfiguration.json`. It stores model capabilities, token rates, speed multipliers, project subscription estimates, update timestamps, and the interval. Updates are validated and written atomically, then applied to credit calculations without restarting. Pricing and catalog updates can succeed independently. The model list only shows entries from the signed-in account’s Codex catalog; Fast rows also require an advertised Fast/priority tier. Pricing-page entries alone never establish model availability. Previously imported entries outside both the observed Codex model IDs and bundled historical reference models are removed on upgrade; user subscription estimates and the interval are preserved. The bundled JSON provides first-run prices and fills missing rates when upgrading. If an official pricing refresh fails, the app retains the last valid prices and their update time. Retired models retain their dated reference rates for historical logs. Unknown rates remain unavailable.
 
@@ -136,7 +136,7 @@ Run the offline checks for resources, installation, parsing and credit calculati
 ./scripts/test.sh
 ```
 
-Configuration checks use a saved pricing fixture and injected model catalogs by default. To explicitly check the current official pricing page and the signed-in local Codex catalog (network access and an authenticated CLI required; no model inference):
+Configuration checks use offline fixtures by default. The following command checks current official pricing, the signed-in Codex catalog, and live AA scores. It exits with an error if fetching or parsing fails. An unlisted model or an explicitly null score is a valid AA result.
 
 ```bash
 ./scripts/test-configuration.sh --live

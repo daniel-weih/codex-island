@@ -6,50 +6,136 @@ enum CodexArtificialAnalysis {
     static let modelsURL = URL(string: "https://artificialanalysis.ai/models")!
     private static let efforts = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]
 
-    static func fetchScores(_ models: [CodexCreditConfiguration.CatalogModel]) async throws -> [CodexCreditConfiguration.AAScore] {
-        let index = try await CodexConfigurationRefresh.fetchPage(modelsURL)
-        let releases = try releaseURLs(in: index, models: models)
+    struct ModelIssue: CustomStringConvertible {
+        let model: String
+        let message: String
+        var versionMismatch = false
+
+        var description: String { model + " · " + message }
+    }
+
+    struct Snapshot {
+        let version: String
+        let scores: [CodexCreditConfiguration.AAScore]
+        var issues: [ModelIssue] = []
+
+        func requireComplete() throws {
+            if !issues.isEmpty { throw ScoreError.modelIssues(issues) }
+        }
+
+        func applying(to previous: CodexCreditConfiguration, at date: Date) throws -> CodexCreditConfiguration {
+            // A verified directory with no matching models is a successful empty result.
+            // Every successfully parsed model contributes a row even when its score is null.
+            if scores.isEmpty { try requireComplete() }
+            if let cached = previous.aaIndexVersion, version.compare(cached, options: .numeric) == .orderedAscending,
+               scores.isEmpty || issues.contains(where: \.versionMismatch) {
+                throw ScoreError.unconfirmedRollback(from: cached, to: version)
+            }
+
+            let failedModels = Set(issues.map(\.model))
+            let retained = (previous.aaScores ?? []).filter { $0.version == version && failedModels.contains($0.model) }
+            var updated = previous
+            updated.aaIndexVersion = version
+            updated.aaScores = scores + retained
+            updated.aaUpdatedAt = date
+            return try CodexCreditConfiguration.decode(JSONEncoder().encode(updated))
+        }
+    }
+
+    static func fetchScores(_ models: [CodexCreditConfiguration.CatalogModel],
+                            load: (URL) async throws -> String = CodexConfigurationRefresh.fetchPage) async throws -> Snapshot {
+        let index: [[String: Any]]
+        do {
+            index = try pageObjects(try await load(modelsURL))
+        } catch CodexConfigurationRefresh.RefreshError.invalidSource {
+            throw ScoreError.unavailablePage
+        } catch CodexConfigurationRefresh.RefreshError.invalidAA {
+            throw ScoreError.unknownIndexVersion
+        }
+        let versions = indexVersions(in: index)
+        guard let version = versions.max(by: { $0.compare($1, options: .numeric) == .orderedAscending }) else {
+            throw ScoreError.unknownIndexVersion
+        }
         var scores: [CodexCreditConfiguration.AAScore] = []
-        // One request per release, not per reasoning effort. Bound work for unexpected catalogs.
-        guard releases.count <= 40 else { throw CodexConfigurationRefresh.RefreshError.invalidAA }
+        var issues: [ModelIssue] = []
+        guard let releases = releaseURLs(in: index, models: models), releases.count <= 40 else {
+            throw ScoreError.invalidDirectory
+        }
         for model in models {
             try Task.checkCancellation()
             guard let url = releases[model.id] else { continue }
-            let page = try await CodexConfigurationRefresh.fetchPage(url)
-            scores += try parseScores(page, modelID: model.id, source: url)
-        }
-        return scores
-    }
-
-    static func releaseURLs(in html: String, models: [CodexCreditConfiguration.CatalogModel]) throws -> [String: URL] {
-        let objects = try pageObjects(html)
-        let allowed = Set(models.map(\.id))
-        var result: [String: URL] = [:]
-        var hasRelease = false
-        for object in objects {
-            guard (object["creator"] as? [String: Any])?["slug"] as? String == "openai",
-                  object["release"] == nil, object["releaseDate"] is String,
-                  let name = object["name"] as? String, let slug = object["slug"] as? String else { continue }
-            let id = name.lowercased().replacingOccurrences(of: " ", with: "-")
-            // Exact release identity prevents matching a similarly named specialist variant.
-            guard slug == id.replacingOccurrences(of: ".", with: "-") else { continue }
-            hasRelease = true
-            if allowed.contains(id) {
-                result[id] = modelsURL.appendingPathComponent("releases").appendingPathComponent(slug)
+            do {
+                let page = try await load(url)
+                let entries = try parseScores(page, modelID: model.id, source: url)
+                guard let pageVersion = entries.first?.version else { throw ScoreError.invalidModelPage }
+                if pageVersion == version {
+                    scores += entries
+                } else {
+                    issues.append(.init(model: model.id, message: "榜单 / Index " + version + " · 模型页 / Model page " + pageVersion,
+                                        versionMismatch: true))
+                }
+            } catch {
+                try Task.checkCancellation()
+                let reason: String
+                switch error {
+                case CodexConfigurationRefresh.RefreshError.invalidSource: reason = ScoreError.unavailablePage.localizedDescription
+                case CodexConfigurationRefresh.RefreshError.invalidAA: reason = ScoreError.invalidModelPage.localizedDescription
+                default: reason = error.localizedDescription
+                }
+                issues.append(.init(model: model.id, message: reason))
             }
         }
-        guard hasRelease else { throw CodexConfigurationRefresh.RefreshError.invalidAA }
+        return Snapshot(version: version, scores: scores, issues: issues)
+    }
+
+    private enum ScoreError: LocalizedError {
+        case unknownIndexVersion, unavailablePage, invalidDirectory, invalidModelPage
+        case modelIssues([ModelIssue]), unconfirmedRollback(from: String, to: String)
+
+        var errorDescription: String? {
+            switch self {
+            case .unavailablePage: return "AA 网页响应异常 / Invalid AA response"
+            case .unknownIndexVersion: return "无法确认 AA 榜单版本 / Unknown AA leaderboard version"
+            case .invalidDirectory: return "AA 模型列表无法识别 / Unrecognized AA model directory"
+            case .invalidModelPage: return "模型评分格式无法识别 / Unrecognized model score data"
+            case .modelIssues(let issues): return issues.map(\.description).joined(separator: "\n")
+            case .unconfirmedRollback(let from, let to): return "AA 版本回退待核实 / Unconfirmed AA rollback " + from + " → " + to
+            }
+        }
+    }
+
+    private static func releaseURLs(in objects: [[String: Any]], models: [CodexCreditConfiguration.CatalogModel]) -> [String: URL]? {
+        let allowed = Set(models.map(\.id))
+        var result: [String: URL] = [:]
+        var listedModels = Set<String>()
+        var hasRelease = false
+        for object in objects {
+            guard let creator = (object["creator"] as? [String: Any])?["slug"] as? String, !creator.isEmpty,
+                  object["release"] == nil,
+                  let name = object["name"] as? String, !name.isEmpty,
+                  let slug = object["slug"] as? String, !slug.isEmpty else { continue }
+            let id = name.lowercased().replacingOccurrences(of: " ", with: "-")
+            // Exact release identity prevents matching a similarly named specialist variant.
+            if creator == "openai", slug != id.replacingOccurrences(of: ".", with: "-") { continue }
+            let matchesCatalog = creator == "openai" && allowed.contains(id)
+            if matchesCatalog { listedModels.insert(id) }
+            guard let date = object["releaseDate"] as? String, !date.isEmpty else { continue }
+            hasRelease = true
+            if matchesCatalog {
+                result[id] = modelsURL.appendingPathComponent(slug)
+            }
+        }
+        // A named catalog model without a usable release record is not verified absence.
+        guard hasRelease, listedModels.count == result.count else { return nil }
         return result
     }
 
     static func parseScores(_ html: String, modelID: String, source: URL) throws -> [CodexCreditConfiguration.AAScore] {
         let objects = try pageObjects(html)
-        let versions = Set(objects.compactMap { object -> String? in
-            guard object["slug"] as? String == "artificial-analysis-intelligence-index",
-                  let name = object["name"] as? String else { return nil }
-            return CodexConfigurationRefresh.captures(#"^Artificial Analysis Intelligence Index (v[0-9]+(?:\.[0-9]+)*)$"#, name).first?.first
-        })
-        guard versions.count == 1, let version = versions.first else { throw CodexConfigurationRefresh.RefreshError.invalidAA }
+        // A release page has one unversioned intelligenceIndex per effort. Multiple
+        // active definitions on that page cannot be safely associated with its scores.
+        let versions = indexVersions(in: objects)
+        guard versions.count == 1, let version = versions.first else { throw ScoreError.invalidModelPage }
         var result: [String: CodexCreditConfiguration.AAScore] = [:]
         for object in objects {
             guard (object["creator"] as? [String: Any])?["slug"] as? String == "openai",
@@ -80,6 +166,19 @@ enum CodexArtificialAnalysis {
         }
         guard !result.isEmpty else { throw CodexConfigurationRefresh.RefreshError.invalidAA }
         return efforts.compactMap { result[$0] }
+    }
+
+    private static func indexVersions(in objects: [[String: Any]]) -> Set<String> {
+        Set(objects.compactMap { object in
+            guard object["deprecated"] as? Bool != true,
+                  let name = object["name"] as? String,
+                  object["href"] as? String == "/evaluations/artificial-analysis-intelligence-index"
+                    || object["slug"] as? String == "artificial-analysis-intelligence-index"
+                    || object["shortName"] as? String == "Artificial Analysis Intelligence Index" else { return nil }
+            return CodexConfigurationRefresh.captures(
+                #"^Artificial Analysis Intelligence Index (v[0-9]+(?:\.[0-9]+)*)$"#, name
+            ).first?.first
+        })
     }
 
     private static func pageObjects(_ html: String) throws -> [[String: Any]] {

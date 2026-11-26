@@ -16,7 +16,7 @@
 
 [`Sources/CodexIsland/Resources/CodexCreditRates.json`](../Sources/CodexIsland/Resources/CodexCreditRates.json) 随应用打包，提供默认配置和历史模型参考费率。运行时优先读取 `~/Library/Application Support/CodexIsland/CodexConfiguration.json`，默认每 7 天读取官方费率和本地 Codex 模型目录，周期可配置。新增可用模型由 Codex 目录确认，官方价格页面只提供费率；只修改打包 JSON 不会替换已有的运行时配置，也不会把模型加入账号可用目录。计算、去重、调用归属和汇总仍由 Swift 代码负责。
 
-有效更新原子写入并刷新内存计算缓存，无需重新构建或重启。新版费率页的 Fast 和 Ultrafast 表均需解析成功。失败时保留上次有效费率及其更新时间，一小时后重试。`subscriptionEstimates` 保存项目订阅估算基准，自动刷新保留手工基准。缺少适用倍率的调用显示为无法计价。
+有效更新原子写入并刷新内存计算缓存，无需重新构建或重启。新版费率页的 Fast 和 Ultrafast 表均需解析成功。费率刷新失败时保留上次有效费率及其更新时间。`refreshIntervalStartedAt` 记录当前自动刷新周期的起点，下次刷新按 `updateIntervalDays` 计算。`subscriptionEstimates` 保存项目订阅估算基准，自动刷新保留手工基准。缺少适用倍率的调用显示为无法计价。
 
 配置格式：
 

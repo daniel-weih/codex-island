@@ -3,7 +3,17 @@ import Foundation
 @main
 struct ConfigurationChecks {
     @MainActor
-    static func main() async throws {
+    static func main() async {
+        do { try await runChecks() }
+        catch {
+            let label = CommandLine.arguments.contains("--live") ? "Live configuration check failed: " : "Configuration check failed: "
+            FileHandle.standardError.write(Data((label + error.localizedDescription + "\n").utf8))
+            exit(EXIT_FAILURE)
+        }
+    }
+
+    @MainActor
+    private static func runChecks() async throws {
         let navigation = IslandNavigation()
         navigation.toggleModelInformation()
         precondition(navigation.page == .modelInformation)
@@ -32,8 +42,68 @@ struct ConfigurationChecks {
         precondition(aaScores.map(\.effort) == ["low", "medium", "high", "xhigh", "max"])
         precondition(aaScores.first?.score == 34.8029244314559 && aaScores.last?.score == 54.6087338138148)
         precondition(aaScores.allSatisfy { $0.version == "v5.0.1" })
-        let releaseURLs = try CodexArtificialAnalysis.releaseURLs(in: aaFixture, models: base.catalog!)
-        precondition(releaseURLs == ["gpt-6.1-sol": aaSource])
+        let fixtureSnapshot = CodexArtificialAnalysis.Snapshot(version: "v5.0.1", scores: aaScores)
+        let currentFixture = try String(contentsOf: root.appendingPathComponent("Tests/ConfigurationChecks/aa-current.html"), encoding: .utf8)
+        let fixtures = base.catalog!
+        func fetchSample(_ index: String, pages: [String: String]) async throws -> CodexArtificialAnalysis.Snapshot {
+            try await CodexArtificialAnalysis.fetchScores(fixtures) { url in
+                if url == CodexArtificialAnalysis.modelsURL { return index }
+                guard let page = pages[url.path] else { throw URLError(.timedOut) }
+                return page
+            }
+        }
+        let solPath = "/models/gpt-6-1-sol"
+        let oldSample = try await fetchSample(aaFixture, pages: [solPath: aaFixture])
+        precondition(oldSample.issues.isEmpty && oldSample.scores.map(\.score) == aaScores.map(\.score))
+        let newSample = try await fetchSample(currentFixture, pages: [solPath: currentFixture])
+        precondition(newSample.version == "v5.0.2" && newSample.scores.map(\.score) == [54.6592388643199])
+        let nextPage = currentFixture.replacingOccurrences(of: "v5.0.2", with: "v5.0.10")
+        let retiredDefinition = nextPage.replacingOccurrences(of: "false", with: "true")
+        let activeIndex = try await fetchSample(currentFixture + retiredDefinition, pages: [solPath: currentFixture + retiredDefinition])
+        precondition(activeIndex.version == newSample.version && activeIndex.scores == newSample.scores)
+        let terraPage = currentFixture.replacingOccurrences(of: "gpt-6-1-sol", with: "gpt-6-1-terra")
+            .replacingOccurrences(of: "GPT-6.1 Sol", with: "GPT-6.1 Terra")
+        let twoReleases = nextPage + terraPage
+        let mixed = try await fetchSample(twoReleases, pages: [solPath: nextPage, "/models/gpt-6-1-terra": terraPage])
+        precondition(mixed.version == "v5.0.10" && mixed.scores.map(\.model) == ["gpt-6.1-sol"])
+        precondition(mixed.issues.map(\.model) == ["gpt-6.1-terra"] && mixed.issues[0].versionMismatch)
+        let partial = try await fetchSample(twoReleases, pages: [solPath: nextPage])
+        precondition(partial.version == mixed.version && partial.scores == mixed.scores && partial.issues.count == 1)
+        let ambiguous = try await fetchSample(twoReleases, pages: [solPath: nextPage + currentFixture])
+        precondition(ambiguous.version == mixed.version && ambiguous.scores.isEmpty && ambiguous.issues.count == 2)
+        let noValues = try await fetchSample(currentFixture, pages: [solPath: currentFixture.replacingOccurrences(of: "54.6592388643199", with: "null")])
+        precondition(noValues.version == "v5.0.2" && noValues.scores.count == 1 && noValues.scores[0].score == nil && noValues.issues.isEmpty)
+        let terraPath = "/models/gpt-6-1-terra"
+        let sameIndex = currentFixture + terraPage
+        let full = try await fetchSample(sameIndex, pages: [solPath: currentFixture, terraPath: terraPage])
+        let solNull = currentFixture.replacingOccurrences(of: "54.6592388643199", with: "null")
+        let terraTimeout = try await fetchSample(sameIndex, pages: [solPath: solNull])
+        let allTimedOut = try await fetchSample(sameIndex, pages: [:])
+        let splitVersions = try await fetchSample(sameIndex, pages: [solPath: currentFixture,
+            terraPath: terraPage.replacingOccurrences(of: "v5.0.2", with: "v5.0.10")])
+        let unlisted = currentFixture.replacingOccurrences(of: "GPT-6.1 Sol", with: "Example Model")
+            .replacingOccurrences(of: "gpt-6-1-sol", with: "example-model")
+        let noCoverage = try await fetchSample(unlisted, pages: [:])
+        precondition(noCoverage.scores.isEmpty && noCoverage.issues.isEmpty)
+        let otherCreator = try await fetchSample(currentFixture.replacingOccurrences(of: "openai", with: "example-creator"), pages: [:])
+        precondition(otherCreator.scores.isEmpty && otherCreator.issues.isEmpty)
+        try noCoverage.requireComplete()
+        try noValues.requireComplete()
+        for incomplete in [terraTimeout, allTimedOut, splitVersions, ambiguous] {
+            do { try incomplete.requireComplete(); fatalError("Incomplete AA check reported success") }
+            catch {}
+        }
+        let brokenRelease = currentFixture.replacingOccurrences(of: "releaseDate", with: "unknownField")
+        for brokenIndex in [brokenRelease, brokenRelease + terraPage] {
+            do {
+                _ = try await fetchSample(brokenIndex, pages: [terraPath: terraPage])
+                fatalError("Unreadable AA directory accepted")
+            } catch {}
+        }
+        do {
+            _ = try await fetchSample(currentFixture.replacingOccurrences(of: "v5.0.2", with: "unknown"), pages: [solPath: nextPage])
+            fatalError("Unconfirmed index version accepted")
+        } catch {}
         for invalid in ["<html>Unavailable</html>", aaFixture.replacingOccurrences(of: "34.8029244314559", with: "-1"),
                         aaFixture.replacingOccurrences(of: "34.8029244314559", with: "true"),
                         aaFixture.replacingOccurrences(of: "v5.0.1", with: "unknown"),
@@ -45,6 +115,15 @@ struct ConfigurationChecks {
         precondition(unscored.first?.score == nil)
         let nonReasoning = try CodexArtificialAnalysis.parseScores(aaFixture.replacingOccurrences(of: "(Low)", with: "(Non-reasoning)"), modelID: "gpt-6.1-sol", source: aaSource)
         precondition(nonReasoning.first?.effort == "none" && nonReasoning.first?.score == aaScores.first?.score)
+        var mixedCache = base
+        mixedCache.aaScores = aaScores + mixed.scores
+        let legacyCache = try CodexCreditConfiguration.decode(JSONEncoder().encode(mixedCache))
+        precondition(legacyCache.aaIndexVersion == mixed.version && legacyCache.aaScores == mixed.scores)
+        mixedCache.aaIndexVersion = mixed.version
+        do {
+            _ = try CodexCreditConfiguration.decode(JSONEncoder().encode(mixedCache))
+            fatalError("Mismatched score versions accepted")
+        } catch {}
         var aaTable = base
         aaTable.catalog = ["gpt-6.9-sol", "gpt-6.10-sol", "gpt-6-terra", "gpt-6-luna"].map {
             .init(id: $0, displayName: $0, reasoningEfforts: ["low", "high"], serviceTiers: [])
@@ -270,7 +349,7 @@ struct ConfigurationChecks {
         let policyFile = folder.appendingPathComponent("fast-policy.json")
         let policyService = CodexConfigurationService(fileURL: policyFile, initialConfiguration: base,
             fetchPricing: { fixture.replacingOccurrences(of: "2.5x", with: "3.5x").replacingOccurrences(of: "2x", with: "3x") },
-            listModels: { base.catalog! }, fetchAA: { _ in aaScores }, readModelCache: { nil }, clock: { now })
+            listModels: { base.catalog! }, fetchAA: { _ in fixtureSnapshot }, readModelCache: { nil }, clock: { now })
         policyService.updateNow()
         try await wait(policyService)
         precondition(policyService.error == nil)
@@ -280,6 +359,47 @@ struct ConfigurationChecks {
         precondition(policyReload.configuration?.aaScores == aaScores)
         policyService.stop()
         policyReload.stop()
+        var nextAA: Result<CodexArtificialAnalysis.Snapshot, Error> = .success(full)
+        var syncTime = now
+        let partialService = CodexConfigurationService(fileURL: policyFile, fetchPricing: { fixture },
+            listModels: { fixtures }, fetchAA: { _ in try nextAA.get() }, readModelCache: { nil }, clock: { syncTime })
+        func refreshAA(_ result: Result<CodexArtificialAnalysis.Snapshot, Error>) async throws -> CodexCreditConfiguration {
+            syncTime.addTimeInterval(60)
+            nextAA = result
+            partialService.updateNow()
+            try await wait(partialService)
+            return try CodexCreditConfiguration.decode(Data(contentsOf: policyFile))
+        }
+        let fullCache = try await refreshAA(.success(full))
+        let hybrid = try await refreshAA(.success(terraTimeout))
+        precondition(hybrid.aaScores == noValues.scores + full.scores.filter { $0.model == "gpt-6.1-terra" })
+        precondition(hybrid.aaUpdatedAt == syncTime && fullCache.aaUpdatedAt != hybrid.aaUpdatedAt)
+        precondition(partialService.aaOnlyIssue == .incomplete && partialService.error?.contains("gpt-6.1-terra") == true)
+        for failure: Result<CodexArtificialAnalysis.Snapshot, Error> in [.success(allTimedOut), .failure(URLError(.timedOut))] {
+            let retained = try await refreshAA(failure)
+            precondition(partialService.aaOnlyIssue == .retained && retained.aaUpdatedAt == hybrid.aaUpdatedAt)
+            precondition(retained.aaScores == hybrid.aaScores && retained.pricingUpdatedAt == syncTime)
+        }
+        let partialCache = try await refreshAA(.success(partial))
+        precondition(partialCache.aaIndexVersion == partial.version && partialCache.aaScores == partial.scores)
+        for conflict in [splitVersions, noCoverage] {
+            let retained = try await refreshAA(.success(conflict))
+            precondition(partialService.aaOnlyIssue == .retained && retained.aaIndexVersion == partial.version)
+            precondition(retained.aaScores == partial.scores && retained.aaUpdatedAt == partialCache.aaUpdatedAt)
+        }
+        let confirmedRollback = try await refreshAA(.success(full))
+        precondition(partialService.error == nil && confirmedRollback.aaIndexVersion == full.version && confirmedRollback.aaScores == full.scores)
+        let notCovered = try await refreshAA(.success(noCoverage))
+        precondition(partialService.error == nil && notCovered.aaScores == [] && notCovered.aaUpdatedAt == syncTime)
+        let nullScores = try await refreshAA(.success(noValues))
+        precondition(partialService.error == nil && nullScores.aaScores == noValues.scores && nullScores.aaUpdatedAt == syncTime)
+        _ = try await refreshAA(.failure(URLError(.timedOut)))
+        precondition(partialService.aaOnlyIssue == .retained)
+        try FileManager.default.moveItem(at: policyFile, to: folder.appendingPathComponent("saved-fast-policy.json"))
+        try FileManager.default.createDirectory(at: policyFile, withIntermediateDirectories: false)
+        partialService.setIntervalDays(14)
+        precondition(partialService.intervalDays == 7 && partialService.error != nil && partialService.aaOnlyIssue == nil)
+        partialService.stop()
         let migratedFile = folder.appendingPathComponent("stale-catalog.json")
         try JSONEncoder().encode(staleCatalog).write(to: migratedFile)
         let migratedCatalog = CodexConfigurationService(fileURL: migratedFile,
@@ -296,6 +416,33 @@ struct ConfigurationChecks {
         precondition(migratedReadback.catalog == reconciled && migratedReadback.aaScores == staleCatalog.aaScores)
         precondition(migratedReadback.rate(for: "gpt-5.5") == base.rate(for: "gpt-5.5"))
         let catalog = [CodexCreditConfiguration.CatalogModel(id: "gpt-fixture", displayName: "Fixture", reasoningEfforts: ["high"], serviceTiers: ["fast"])]
+        let disjoint = CodexConfigurationRefresh.reconcileCatalog(catalog, cacheData: cacheData,
+            newerThan: now.addingTimeInterval(-60), now: now)
+        precondition(disjoint.isEmpty)
+        var lastCatalog = nullScores
+        lastCatalog.catalog = catalog
+        lastCatalog.catalogUpdatedAt = now.addingTimeInterval(-60)
+        let catalogFile = folder.appendingPathComponent("last-catalog.json")
+        try JSONEncoder().encode(lastCatalog).write(to: catalogFile)
+        let restartWithDisjointCache = CodexConfigurationService(fileURL: catalogFile, readModelCache: { cacheData }, clock: { now })
+        precondition(restartWithDisjointCache.configuration?.catalog == catalog)
+        let invalidModel = CodexCreditConfiguration.CatalogModel(id: "bad id", displayName: "Invalid", reasoningEfforts: [], serviceTiers: [])
+        for invalid in [disjoint, catalog + catalog, [invalidModel]] {
+            try JSONEncoder().encode(nullScores).write(to: catalogFile)
+            syncTime.addTimeInterval(60)
+            let invalidCatalog = CodexConfigurationService(fileURL: catalogFile, fetchPricing: { fixture },
+                listModels: { invalid }, fetchAA: { models in
+                    precondition(models == nullScores.catalog)
+                    return full
+                }, readModelCache: { nil }, clock: { syncTime })
+            invalidCatalog.updateNow()
+            try await wait(invalidCatalog)
+            let readback = try CodexCreditConfiguration.decode(Data(contentsOf: catalogFile))
+            precondition(readback.catalog == nullScores.catalog && readback.catalogUpdatedAt == nullScores.catalogUpdatedAt)
+            precondition(readback.pricingUpdatedAt == syncTime && readback.aaUpdatedAt == syncTime && readback.aaScores == full.scores)
+            precondition(invalidCatalog.error == CodexConfigurationRefresh.RefreshError.invalidCatalog.localizedDescription)
+            precondition(invalidCatalog.aaOnlyIssue == nil && readback.refreshIntervalStartedAt == nullScores.refreshIntervalStartedAt)
+        }
         var requests = 0
         var failPricing = false
         var failAA = false
@@ -307,7 +454,7 @@ struct ConfigurationChecks {
                 if failPricing { throw CodexConfigurationRefresh.RefreshError.invalidSource }
                 return pricingPage
             },
-            listModels: { catalog }, fetchAA: { _ in if failAA { throw CodexConfigurationRefresh.RefreshError.invalidAA }; return aaScores }, clock: { currentTime })
+            listModels: { catalog }, fetchAA: { _ in if failAA { throw CodexConfigurationRefresh.RefreshError.invalidAA }; return fixtureSnapshot }, clock: { currentTime })
         precondition(service.intervalDays == 7 && service.nextUpdate == nil)
         service.start()
         try await wait(service)
@@ -328,7 +475,7 @@ struct ConfigurationChecks {
         precondition(service.configuration?.pricingUpdatedAt == now && service.configuration?.catalogUpdatedAt == currentTime)
         precondition(service.configuration?.rate(for: "gpt-6.1-sol") == persisted.rate(for: "gpt-6.1-sol"))
         service.checkIfDue()
-        precondition(!service.isRefreshing, "Failed updates should back off")
+        precondition(!service.isRefreshing, "A due attempt starts the configured interval even on failure")
         failPricing = false
         failAA = false
         pricingPage = interruptedUltrafast
@@ -339,32 +486,77 @@ struct ConfigurationChecks {
         precondition(afterInvalidTable.pricingUpdatedAt == persisted.pricingUpdatedAt)
         precondition(afterInvalidTable.models == persisted.models && afterInvalidTable.fastPolicies == persisted.fastPolicies)
         precondition(afterInvalidTable.ultrafastPolicies == persisted.ultrafastPolicies)
-        precondition(service.nextUpdate == currentTime.addingTimeInterval(3600))
+        precondition(service.nextUpdate == currentTime.addingTimeInterval(86400))
         service.stop()
         let earlyRefreshFile = folder.appendingPathComponent("early-refresh.json")
-        var retryClock = now.addingTimeInterval(60)
-        var retryPage = missingTokenRateCell
-        var retryRequests = 0
-        let earlyRefresh = CodexConfigurationService(fileURL: earlyRefreshFile, initialConfiguration: persisted,
-            fetchPricing: { retryRequests += 1; return retryPage }, listModels: { catalog },
-            fetchAA: { _ in aaScores }, readModelCache: { nil }, clock: { retryClock })
+        var scheduleClock = now.addingTimeInterval(60)
+        var scheduledPage = missingTokenRateCell
+        var scheduledRequests = 0
+        var legacySchedule = persisted
+        legacySchedule.refreshIntervalStartedAt = nil
+        func scheduledService() -> CodexConfigurationService {
+            CodexConfigurationService(fileURL: earlyRefreshFile, initialConfiguration: legacySchedule,
+                fetchPricing: { scheduledRequests += 1; return scheduledPage }, listModels: { catalog },
+                fetchAA: { _ in fixtureSnapshot }, readModelCache: { nil }, clock: { scheduleClock })
+        }
+        let earlyRefresh = scheduledService()
         earlyRefresh.updateNow()
         try await wait(earlyRefresh)
-        precondition(retryRequests == 1 && earlyRefresh.error != nil)
+        precondition(scheduledRequests == 1 && earlyRefresh.error != nil)
         let afterPartialPricing = try CodexCreditConfiguration.decode(Data(contentsOf: earlyRefreshFile))
         precondition(afterPartialPricing.models == persisted.models && afterPartialPricing.pricingUpdatedAt == now)
-        let retryAt = retryClock.addingTimeInterval(3600)
-        precondition(earlyRefresh.nextUpdate == retryAt)
-        retryClock = retryAt.addingTimeInterval(-1)
-        earlyRefresh.checkIfDue()
-        precondition(!earlyRefresh.isRefreshing && retryRequests == 1)
-        retryPage = fixture
-        retryClock = retryAt
-        earlyRefresh.checkIfDue()
-        try await wait(earlyRefresh)
-        precondition(retryRequests == 2 && earlyRefresh.error == nil)
-        precondition(earlyRefresh.configuration?.pricingUpdatedAt == retryAt)
+        precondition(earlyRefresh.nextUpdate == now.addingTimeInterval(7 * 86400))
         earlyRefresh.stop()
+        scheduleClock.addTimeInterval(3600)
+        let resumed = scheduledService()
+        resumed.start()
+        precondition(!resumed.isRefreshing && scheduledRequests == 1 && resumed.nextUpdate == earlyRefresh.nextUpdate)
+        resumed.setIntervalDays(14)
+        let due = now.addingTimeInterval(14 * 86400)
+        precondition(resumed.nextUpdate == due)
+        scheduleClock = due.addingTimeInterval(-1)
+        resumed.checkIfDue()
+        precondition(!resumed.isRefreshing && scheduledRequests == 1)
+        scheduledPage = fixture
+        scheduleClock = due
+        resumed.checkIfDue()
+        try await wait(resumed)
+        precondition(scheduledRequests == 2 && resumed.error == nil && resumed.configuration?.pricingUpdatedAt == due)
+        scheduleClock.addTimeInterval(60)
+        resumed.updateNow()
+        try await wait(resumed)
+        precondition(scheduledRequests == 3 && resumed.nextUpdate == scheduleClock.addingTimeInterval(14 * 86400))
+        resumed.stop()
+
+        let offlineFile = folder.appendingPathComponent("first-run-offline.json")
+        var offlineClock = now
+        var offlineRequests = 0
+        func offlineService() -> CodexConfigurationService {
+            CodexConfigurationService(fileURL: offlineFile, initialConfiguration: base,
+                fetchPricing: { offlineRequests += 1; throw URLError(.notConnectedToInternet) },
+                listModels: { throw URLError(.notConnectedToInternet) }, fetchAA: { _ in throw URLError(.notConnectedToInternet) },
+                readModelCache: { nil }, clock: { offlineClock })
+        }
+        let firstOffline = offlineService()
+        firstOffline.start()
+        try await wait(firstOffline)
+        let offlineCard = try CodexCreditConfiguration.decode(Data(contentsOf: offlineFile))
+        precondition(offlineCard.refreshIntervalStartedAt == now)
+        precondition(offlineCard.pricingUpdatedAt == nil && offlineCard.catalogUpdatedAt == nil && offlineCard.aaUpdatedAt == nil)
+        for delay in [60.0, 3600.0] {
+            offlineClock = now.addingTimeInterval(delay)
+            firstOffline.checkIfDue()
+            precondition(!firstOffline.isRefreshing && offlineRequests == 1)
+        }
+        firstOffline.stop()
+        let offlineReload = offlineService()
+        offlineReload.start()
+        precondition(!offlineReload.isRefreshing && offlineReload.nextUpdate == now.addingTimeInterval(7 * 86400))
+        offlineClock = now.addingTimeInterval(7 * 86400)
+        offlineReload.checkIfDue()
+        try await wait(offlineReload)
+        precondition(offlineRequests == 2 && offlineReload.nextUpdate == offlineClock.addingTimeInterval(7 * 86400))
+        offlineReload.stop()
         let restored = CodexConfigurationService(fileURL: file, initialConfiguration: base, readModelCache: { nil })
         precondition(restored.intervalDays == 1 && restored.configuration?.catalog == catalog)
         restored.stop()
@@ -399,7 +591,7 @@ struct ConfigurationChecks {
         var fetchContinuation: CheckedContinuation<String, Error>?
         let editing = CodexConfigurationService(fileURL: editFile, initialConfiguration: base,
             fetchPricing: { try await withCheckedThrowingContinuation { fetchContinuation = $0 } },
-            listModels: { catalog }, fetchAA: { _ in aaScores }, clock: { now })
+            listModels: { catalog }, fetchAA: { _ in fixtureSnapshot }, clock: { now })
         var updates = 0
         editing.onUpdate = { updates += 1 }
         try editing.setPlusCredits(1500)
@@ -422,12 +614,15 @@ struct ConfigurationChecks {
             try await Task.sleep(nanoseconds: 1_000_000)
         }
         guard let fetchContinuation else { fatalError("Refresh did not start") }
+        let duringFetch = try CodexCreditConfiguration.decode(Data(contentsOf: editFile))
+        precondition(duringFetch.refreshIntervalStartedAt == now && duringFetch.pricingUpdatedAt == nil)
+        editing.setIntervalDays(14)
         try editing.setPlusCredits(1750)
         fetchContinuation.resume(returning: fixture)
         try await wait(editing)
         precondition(editing.configuration?.subscriptionCredits(for: "promax") == 87500)
         let editedRestart = CodexConfigurationService(fileURL: editFile, initialConfiguration: base, readModelCache: { nil })
-        precondition(editedRestart.configuration?.subscriptionCredits(for: "plus") == 1750)
+        precondition(editedRestart.configuration?.subscriptionCredits(for: "plus") == 1750 && editedRestart.nextUpdate == now.addingTimeInterval(14 * 86400))
         editing.stop()
         editedRestart.stop()
 
@@ -436,7 +631,7 @@ struct ConfigurationChecks {
         precondition(corrupt.error != nil && corrupt.configuration?.revision == base.revision)
         // A storage failure cannot activate a new configuration or destroy existing data.
         let blocked = CodexConfigurationService(fileURL: file.appendingPathComponent("child.json"), initialConfiguration: base,
-                                                fetchPricing: { fixture }, listModels: { catalog }, fetchAA: { _ in aaScores }, clock: { now })
+                                                fetchPricing: { fixture }, listModels: { catalog }, fetchAA: { _ in fixtureSnapshot }, clock: { now })
         let generationBeforeFailedSave = CodexCreditConfiguration.generation
         do { try blocked.setPlusCredits(2000); fatalError("Failed write reported as saved") }
         catch {}
@@ -445,43 +640,56 @@ struct ConfigurationChecks {
         blocked.updateNow()
         try await wait(blocked)
         precondition(blocked.error != nil && blocked.configuration?.pricingUpdatedAt == nil)
+        blocked.checkIfDue()
+        precondition(!blocked.isRefreshing && blocked.nextUpdate == now.addingTimeInterval(7 * 86400))
         let untouched = try String(contentsOf: file, encoding: .utf8)
         precondition(untouched == "invalid")
+        let checkAllSources = CommandLine.arguments.contains("--live")
         if CommandLine.arguments.contains("--live-catalog") {
             let models = try await CodexConfigurationRefresh.listModels()
             let local = CodexConfigurationService()
             var configuration = local.configuration!
             configuration.catalog = models
-            precondition(Set(configuration.creditModels.map(\.id)) == Set(models.map(\.id)))
+            guard Set(configuration.creditModels.map(\.id)) == Set(models.map(\.id)) else {
+                throw CodexConfigurationRefresh.RefreshError.invalidCatalog
+            }
             print("Live selectable catalog: " + models.map(\.id).joined(separator: ", "))
             print("Migrated local catalog: " + (local.configuration?.catalog ?? []).map(\.id).joined(separator: ", "))
-            if let index = CommandLine.arguments.firstIndex(of: "--output"), CommandLine.arguments.indices.contains(index + 1) {
+            if !checkAllSources, let index = CommandLine.arguments.firstIndex(of: "--output"),
+               CommandLine.arguments.indices.contains(index + 1) {
                 try JSONEncoder().encode(configuration).write(to: URL(fileURLWithPath: CommandLine.arguments[index + 1]), options: .atomic)
             }
         }
-        if CommandLine.arguments.contains("--live") {
-            let text = try await CodexConfigurationRefresh.fetchPricing()
-            let models = try await CodexConfigurationRefresh.listModels()
-            var liveBase = base
-            liveBase.catalog = models
-            var live = try CodexConfigurationRefresh.applyingPricing(text, to: liveBase)
-            live.aaScores = try await CodexArtificialAnalysis.fetchScores(models)
-            live.aaUpdatedAt = Date()
-            _ = try CodexCreditConfiguration.decode(JSONEncoder().encode(live))
-            print("Live AA: \(live.aaScores?.count ?? 0) effort scores")
-            for model in models {
-                let entries = live.aaScores?.filter { $0.model == model.id } ?? []
-                print(model.id + ": " + entries.map { $0.effort + "=" + ($0.score.map { String(format: "%.1f", $0) } ?? "nil") }.joined(separator: ", "))
-            }
-            if let outputIndex = CommandLine.arguments.firstIndex(of: "--output"), CommandLine.arguments.indices.contains(outputIndex + 1) {
-                let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-                try encoder.encode(live).write(to: URL(fileURLWithPath: CommandLine.arguments[outputIndex + 1]), options: .atomic)
-            }
-            precondition(live.fastModels.allSatisfy { models.contains($0) && $0.supportsFast })
-            print("Visible Fast models: " + live.fastModels.map(\.id).joined(separator: ", "))
-            print("Live official pricing: \(live.models.count) rates; local Codex catalog: \(models.count) models; no inference calls")
+        if checkAllSources {
+            try await checkLive(base)
         }
         print("Configuration checks passed")
+    }
+
+    private static func checkLive(_ base: CodexCreditConfiguration) async throws {
+        let text = try await CodexConfigurationRefresh.fetchPricing()
+        let models = try await CodexConfigurationRefresh.listModels()
+        var liveBase = base
+        liveBase.catalog = models
+        let pricing = try CodexConfigurationRefresh.applyingPricing(text, to: liveBase)
+        let snapshot = try await CodexArtificialAnalysis.fetchScores(models)
+        print("Live AA index " + snapshot.version + ", issues: " + String(snapshot.issues.count))
+        try snapshot.requireComplete()
+        let live = try snapshot.applying(to: pricing, at: Date())
+        print("Live AA: \(snapshot.scores.count) effort scores")
+        for model in models {
+            let entries = snapshot.scores.filter { $0.model == model.id }
+            print(model.id + ": " + entries.map { $0.effort + "=" + ($0.score.map { String(format: "%.1f", $0) } ?? "nil") }.joined(separator: ", "))
+        }
+        guard live.fastModels.allSatisfy({ models.contains($0) && $0.supportsFast }) else {
+            throw CodexConfigurationRefresh.RefreshError.invalidCatalog
+        }
+        if let outputIndex = CommandLine.arguments.firstIndex(of: "--output"), CommandLine.arguments.indices.contains(outputIndex + 1) {
+            let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+            try encoder.encode(live).write(to: URL(fileURLWithPath: CommandLine.arguments[outputIndex + 1]), options: .atomic)
+        }
+        print("Visible Fast models: " + live.fastModels.map(\.id).joined(separator: ", "))
+        print("Live official pricing: \(live.models.count) rates; local Codex catalog: \(models.count) models; no inference calls")
     }
     @MainActor static func wait(_ service: CodexConfigurationService) async throws {
         for _ in 0..<1000 {

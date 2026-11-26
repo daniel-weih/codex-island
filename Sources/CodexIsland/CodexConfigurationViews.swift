@@ -1,6 +1,13 @@
 import AppKit
 import SwiftUI
 
+private extension IslandInterfaceLanguage {
+    func updateDate(_ date: Date) -> String {
+        let locale = Locale(identifier: text("zh_CN", "en_US"))
+        return date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: locale))
+    }
+}
+
 struct CodexConfigurationUpdateCard: View {
     @ObservedObject var service: CodexConfigurationService
     let language: IslandInterfaceLanguage
@@ -54,7 +61,14 @@ struct CodexConfigurationUpdateCard: View {
 
     private var statusText: String {
         if service.isRefreshing { return language.text("正在更新…", "Updating…") }
-        if service.error != nil { return language.text("更新失败 · 已保留缓存", "Update failed · Cache retained") }
+        switch service.aaOnlyIssue {
+        case .retained:
+            return language.text("费率与目录已更新 · AA 待刷新", "Pricing & catalog updated · AA pending")
+        case .incomplete:
+            return language.text("AA 部分评分待同步", "Some AA scores pending")
+        case nil: break
+        }
+        if service.error != nil { return language.text("更新异常 · 查看详情", "Update issue · See details") }
         return language.text("自动更新 · 不消耗额度", "Auto updates · No credit usage")
     }
 }
@@ -150,8 +164,8 @@ struct CodexModelInformationPage: View {
     private var updateDetails: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(language.text("更新详情", "Update details")).fontWeight(.semibold)
-            Text(language.text("读取 OpenAI 费率、Codex 目录与 AA 官网评分，不调用模型。失败时保留上次数据。",
-                               "Reads OpenAI pricing, the Codex catalog and AA scores without model calls. Failures keep previous data."))
+            Text(language.text("读取 OpenAI 费率、Codex 目录与 AA 官网评分，不调用模型。AA 评分跟随官网最新版本。",
+                               "Reads OpenAI pricing, the Codex catalog and AA scores without model calls. Scores follow the latest AA index."))
                 .foregroundStyle(.white.opacity(0.45)).fixedSize(horizontal: false, vertical: true)
             metadata(language.text("费率更新", "Pricing updated"), date(service.configuration?.pricingUpdatedAt))
             metadata(language.text("目录更新", "Catalog updated"), date(service.configuration?.catalogUpdatedAt))
@@ -180,7 +194,7 @@ struct CodexModelInformationPage: View {
             .frame(minWidth: 44, alignment: .trailing)
     }
     private func date(_ date: Date?) -> String {
-        date?.formatted(date: .abbreviated, time: .shortened) ?? language.text("等待首次更新", "Awaiting first update")
+        date.map(language.updateDate) ?? language.text("等待首次更新", "Awaiting first update")
     }
 }
 
@@ -203,6 +217,11 @@ struct CodexAAScoresSection: View {
                         scoreTable.fixedSize(horizontal: true, vertical: false)
                     }
                 }
+            }
+            if let updated = configuration?.aaUpdatedAt {
+                Text(language.text("更新于 ", "Updated ") + language.updateDate(updated)
+                     + language.text(" · — 暂无评分", " · — No score"))
+                    .font(.system(size: 10)).foregroundStyle(.white.opacity(0.4))
             }
             if configuration?.catalog?.isEmpty != false {
                 Text(language.text("目录将在首次更新后显示", "Catalog appears after the first update")).foregroundStyle(.white.opacity(0.4))
@@ -250,11 +269,7 @@ struct CodexAAScoresSection: View {
     }
 
     private var aaIndexLabel: String {
-        let visibleIDs = Set((configuration?.aaModels ?? []).map(\.id))
-        let versions = Set((configuration?.aaScores ?? []).filter { visibleIDs.contains($0.model) }.map(\.version))
-            .sorted { $0.compare($1, options: .numeric) == .orderedAscending }
-            .joined(separator: "/")
-        return "Intelligence Index" + (versions.isEmpty ? "" : " " + versions)
+        "Intelligence Index" + (configuration?.aaIndexVersion.map { " " + $0 } ?? "")
     }
 
     private func score(_ modelID: String, effort: String) -> String {

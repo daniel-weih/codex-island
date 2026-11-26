@@ -178,6 +178,11 @@ enum CodexConfigurationRefresh {
         return rates
     }
 
+    static func validatedCatalog(_ models: [CodexCreditConfiguration.CatalogModel]) throws -> [CodexCreditConfiguration.CatalogModel] {
+        guard !models.isEmpty, CodexCreditConfiguration.hasValidCatalogEntries(models) else { throw RefreshError.invalidCatalog }
+        return models
+    }
+
     static func listModels() async throws -> [CodexCreditConfiguration.CatalogModel] {
         let startedAt = Date()
         let client = CodexAppServerClient(clientName: "codex_island_catalog")
@@ -204,8 +209,8 @@ enum CodexConfigurationRefresh {
                 if let cursor, !seen.insert(cursor).inserted { throw RefreshError.invalidCatalog }
                 guard seen.count < 20 else { throw RefreshError.invalidCatalog }
             } while cursor != nil
-            guard !models.isEmpty else { throw RefreshError.invalidCatalog }
-            return reconcileCatalog(models, cacheData: readModelCache(), newerThan: startedAt.addingTimeInterval(-300))
+            let reconciled = reconcileCatalog(models, cacheData: readModelCache(), newerThan: startedAt.addingTimeInterval(-300))
+            return try validatedCatalog(reconciled)
         }, onCancel: { client.stop() })
     }
 

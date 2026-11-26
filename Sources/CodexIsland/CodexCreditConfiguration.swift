@@ -37,7 +37,9 @@ struct CodexCreditConfiguration: Codable {
     var subscriptionEstimates: [String: SubscriptionEstimate]? = nil
     var subscriptionMultipliers: [String: Double]? = nil
     var updateIntervalDays: Int? = nil
+    var refreshIntervalStartedAt: Date? = nil
     var aaScores: [AAScore]? = nil
+    var aaIndexVersion: String? = nil
     var aaUpdatedAt: Date? = nil
 
     struct AAScore: Codable, Equatable {
@@ -87,8 +89,18 @@ struct CodexCreditConfiguration: Codable {
         return try? decode(data)
     }
 
+    static func hasValidCatalogEntries(_ models: [CatalogModel]) -> Bool {
+        Set(models.map(\.id)).count == models.count && models.allSatisfy { isID($0.id) && !$0.displayName.isEmpty }
+    }
+
     static func decode(_ data: Data) throws -> Self {
-        let card = try JSONDecoder().decode(Self.self, from: data)
+        var card = try JSONDecoder().decode(Self.self, from: data)
+        let versionPattern = #"^v[0-9]+(?:\.[0-9]+)*$"#
+        // Older caches recorded a version on each row only. Keep comparable rows.
+        if card.aaIndexVersion == nil, let scores = card.aaScores {
+            card.aaIndexVersion = scores.map(\.version).max { $0.compare($1, options: .numeric) == .orderedAscending }
+            card.aaScores = scores.filter { $0.version == card.aaIndexVersion }
+        }
         guard card.schemaVersion == 1,
               card.unit == "credits_per_million_tokens",
               isDate(card.revision),
@@ -100,13 +112,14 @@ struct CodexCreditConfiguration: Codable {
                   isID(plan) && plan != "plus" && multiplier.isFinite && multiplier > 0
                       && card.subscriptionEstimates?["plus"].map { ($0.credits * multiplier).isFinite } == true
               } ?? true),
-              (card.catalog.map { Set($0.map(\.id)).count == $0.count && $0.allSatisfy { isID($0.id) && !$0.displayName.isEmpty } } ?? true),
+              (card.catalog.map(hasValidCatalogEntries) ?? true),
               (card.knownCodexModelIDs.map { Set($0).count == $0.count && $0.allSatisfy(isID) } ?? true),
+              (card.aaIndexVersion.map { $0.range(of: versionPattern, options: .regularExpression) != nil } ?? true),
               (card.aaScores.map { scores in
                   Set(scores.map { $0.model + "/" + $0.effort }).count == scores.count && scores.allSatisfy {
                       isID($0.model) && isID($0.effort)
                           && ($0.score.map { $0.isFinite && (0...100).contains($0) } ?? true)
-                          && $0.version.range(of: #"^v[0-9]+(?:\.[0-9]+)*$"#, options: .regularExpression) != nil
+                          && $0.version == card.aaIndexVersion
                           && URL(string: $0.source)?.scheme == "https"
                           && URL(string: $0.source)?.host == "artificialanalysis.ai"
                           && URL(string: $0.source)?.path.hasPrefix("/models/") == true
