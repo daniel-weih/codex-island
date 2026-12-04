@@ -12,6 +12,7 @@ enum InstallerEjectChecks {
         let source = bundle.deletingLastPathComponent().appendingPathComponent(AppInstaller.appName)
         var installer = AppInstaller()
         installer.validate = { _ = try AppInstaller.bundleExecutable($0) }
+        installer.checkResources = { _ in }
         if mode == "install-failure" {
             installer.validate = { _ in throw failure("Injected installation failure") }
             do {

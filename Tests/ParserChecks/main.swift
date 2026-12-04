@@ -8,67 +8,14 @@ struct ParserChecks {
 
     static func main() {
         checkTerminalInputRaces()
-        expect(CodexDisplayPolicy.remainingCredits(plan: .prolite, remainingPercent: 50) == 6250,
-               "Pro 100 uses ten times Plus and the remaining percentage")
-        expect(CodexDisplayPolicy.remainingCredits(plan: .pro, remainingPercent: 99) == 24750,
-               "Pro 200 uses twenty times Plus")
-        expect(CodexDisplayPolicy.remainingCredits(plan: .pro, remainingPercent: 97) == 24250,
-               "the remaining balance scales the configured reference")
-        expect(CodexDisplayPolicy.remainingCredits(plan: .promax, remainingPercent: 99) == 61875,
-               "Pro 500 uses fifty times Plus")
-        expect(CodexDisplayPolicy.remainingCredits(plan: .plus, remainingPercent: nil) == nil,
-               "missing quota cannot show a credits balance")
-        expect(CodexChartCreditTotal(tokens: 100, credits: 12.346, unpricedCalls: 1)
-            .displayText(matching: 100) == "≥12.3 credits",
-               "unknown historical calls preserve the priced subtotal rounded down")
-        expect(CodexChartCreditTotal().displayText(matching: 100) == "— credits",
-               "account-only historical tokens cannot invent credits")
-        expect(CodexChartCreditTotal(tokens: 100, credits: 12.346)
-            .displayText(matching: 100) == "12.3 credits",
-               "complete historical costs keep their normal rounded total")
-        expect(CodexChartCreditTotal(tokens: 100, credits: 12.346)
-            .displayText(matching: 1000) == "12.3 credits",
-               "other computers do not mark complete local credits as partial")
-        expect(CodexChartCreditTotal(tokens: 100, credits: 12.346)
-            .displayText(matching: 50) == "12.3 credits",
-               "delayed account totals do not hide complete local credits")
-        expect(CodexThreadCreditEstimate(credits: 0).displayText == "0 credits",
-               "zero credits omit the decimal fraction")
-        expect(CodexThreadCreditEstimate(credits: 1).displayText == "1.0 credits",
-               "nonzero credits retain one decimal place")
-        let partialCredits = CodexChartCreditTotal(
-            tokens: 100, credits: 1.26, standardCredits: 0.56, unpricedCalls: 1
-        )
-        expect(partialCredits.amountText(for: partialCredits.credits) == "≥1.2",
-               "chart tooltip shows the same lower bound as the detail")
-        let unknownCredits = CodexChartCreditTotal(tokens: 100, unpricedCalls: 1)
-        expect(unknownCredits.amountText(for: unknownCredits.credits) == "—",
-               "the tooltip does not show zero for unpriced usage")
-        expect(partialCredits.chartDisplayText(matching: 100, showsStandard: true, showsActual: true)
-            == "≥0.5 / ≥1.2", "both credit series show conservative, separately labeled lower bounds")
-        expect(partialCredits.chartDisplayText(matching: 100, showsStandard: false, showsActual: true)
-            == "≥1.2", "actual-only credits do not round a lower bound upward")
-        expect(partialCredits.chartDisplayText(matching: 100, showsStandard: true, showsActual: false)
-            == "≥0.5", "standard-only credits do not round a lower bound upward")
-        expect(partialCredits.displayText(matching: 100) == "≥1.2 credits",
-               "token mode uses the same conservative lower bound")
-        expect(CodexChartCreditTotal(tokens: 100, credits: 1.26, standardCredits: 0.56)
-            .chartDisplayText(matching: 100, showsStandard: true, showsActual: true) == "0.6 / 1.3",
-               "fully priced credit totals retain normal rounding")
-        expect(CodexChartCreditTotal(tokens: 100, credits: 0.04, unpricedCalls: 1)
-            .chartDisplayText(matching: 100, showsStandard: false, showsActual: true) == "—",
-               "tiny incomplete costs do not claim a positive lower bound")
-        expect(CodexChartCreditTotal().chartDisplayText(matching: 100, showsStandard: true, showsActual: true)
-            == "—", "credit mode does not invent costs for account-only history")
         checkRateLimitsAndResetCredits()
         checkResetCreditExpiryWarning()
         checkCodexBucketPreference()
         checkTokenConsumptionPolicy()
         checkQuotaConsumptionPace()
         checkQuotaRemainingLevels()
-        checkCreditRateCard()
-        checkCreditUsageRollouts()
-        checkFastModeUsageMultipliers()
+        checkPublishedRateCard()
+        checkTokenUsageAcrossProviders()
         checkDisplayModelNames()
         checkReasoningEffortLabels()
         checkHeaderTokenCounts()
@@ -90,7 +37,6 @@ struct ParserChecks {
         checkPartiallyWrittenThreadSettings()
         checkThreadActivityStates()
         checkLargeRolloutRecords()
-        checkThreadCreditUsage()
         checkOversizedUsageRecords()
         checkDailyTokenUsage()
         checkReviewBoundaryRegressions()
@@ -238,9 +184,6 @@ struct ParserChecks {
             content.append(try token(1_000_000))
             try content.write(to: url)
             _ = try CodexThreadSettingsReader.readLatest(from: url.path, validatePath: false)
-            var usage = ThreadTokenUsage(inputTokens: 1_000_000, cachedInputTokens: 0,
-                outputTokens: 0, reasoningOutputTokens: 0, totalTokens: 1_000_000)
-            _ = try CodexThreadCreditUsageReader.estimate(from: url.path, matching: usage, validatePath: false)
             var calendar = Calendar(identifier: .gregorian)
             calendar.timeZone = TimeZone(secondsFromGMT: 0)!
             let now = calendar.date(from: DateComponents(year: 2026, month: 10, day: 16, hour: 13))!
@@ -250,19 +193,15 @@ struct ParserChecks {
             settings.removeValue(forKey: "reasoning_effort")
             try append(settingsLine(), to: url)
             try append(token(2_000_000), to: url)
-            usage.inputTokens = 2_000_000; usage.totalTokens = 2_000_000
             for path in [url, directory.appendingPathComponent("default-tier-cold.jsonl")] {
                 if path != url { try FileManager.default.copyItem(at: url, to: path) }
                 try FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: path.path)
                 let resolved = try CodexThreadSettingsReader.readLatest(from: path.path, validatePath: false)
                 expect(resolved?.serviceTier == "default", "complete snapshots clear omitted Fast tier in \(path.lastPathComponent)")
                 expect(resolved?.reasoningEffort == nil, "complete snapshots clear omitted reasoning effort in \(path.lastPathComponent)")
-                let price = try CodexThreadCreditUsageReader.estimate(from: path.path, matching: usage, validatePath: false)
-                expect(price?.credits == 175 && price?.assumesStandardTier == false,
-                       "thread credits price Fast then Standard separately in \(path.lastPathComponent)")
                 let daily = try CodexDailyTokenUsageReader.readRecentHours(from: [path.path], now: now, calendar: calendar)
-                expect(daily.todayTokens == 2_000_000 && daily.chartCreditTotals.values.reduce(0, { $0 + $1.credits }) == 175,
-                       "daily credits agree after leaving Fast in \(path.lastPathComponent)")
+                expect(daily.todayTokens == 2_000_000,
+                       "daily tokens agree after leaving Fast in \(path.lastPathComponent)")
             }
             let cleared = directory.appendingPathComponent("cleared-effort.jsonl")
             try line("turn_context", ["model": "gpt-6-sol", "effort": "max"]).write(to: cleared)
@@ -325,6 +264,11 @@ struct ParserChecks {
         expect(usage.contextUsedPercent == nil, "zero context capacity cannot be divided")
         usage.contextWindowTokens = 1
         expect(usage.contextUsedPercent == 0, "empty contexts display zero percent")
+        let nearFullContext = ThreadContextUsage(used: 4_999, capacity: 5_000)
+        let fullContext = ThreadContextUsage(used: 5_000, capacity: 5_000)
+        expect(nearFullContext?.isFull == false && nearFullContext?.usedPercent == 99
+               && fullContext?.isFull == true && fullContext?.usedPercent == 100,
+               "context usage reaches 100 percent only at capacity")
 
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!
@@ -394,30 +338,20 @@ struct ParserChecks {
             let originalUsage = try usageLines(input: 1_000_000, output: 0, total: 1_000_000)
             try originalUsage.write(to: usageURL)
             try FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: usageURL.path)
-            var matchingUsage = ThreadTokenUsage(inputTokens: 1_000_000, cachedInputTokens: 0,
-                                                outputTokens: 0, reasoningOutputTokens: 0, totalTokens: 1_000_000)
-            let originalThreadCredits = try CodexThreadCreditUsageReader.estimate(
-                from: usageURL.path, matching: matchingUsage, validatePath: false)
             let originalDaily = try CodexDailyTokenUsageReader.readRecentHours(
                 from: [usageURL.path], now: now, calendar: calendar)
-            expect(originalThreadCredits?.credits == 50
-                   && originalDaily.chartCreditTotals.values.reduce(0, { $0 + $1.credits }) == 50,
-                   "usage rewrite fixtures prime both incremental caches")
-            let rewrittenUsage = String(decoding: originalUsage, as: UTF8.self)
-                .replacingOccurrences(of: "default ", with: "priority")
+            expect(originalDaily.todayTokens == 1_000_000, "usage rewrite fixture primes the cache")
+            let rewrittenUsage = try usageLines(input: 2_000_000, output: 0, total: 2_000_000)
+            expect(rewrittenUsage.count == originalUsage.count, "token rewrite keeps the file size")
             let usageHandle = try FileHandle(forWritingTo: usageURL)
-            try usageHandle.write(contentsOf: Data(rewrittenUsage.utf8))
+            try usageHandle.write(contentsOf: rewrittenUsage)
             try usageHandle.close()
             try FileManager.default.setAttributes([.modificationDate: now.addingTimeInterval(2)],
                                                  ofItemAtPath: usageURL.path)
-            let rewrittenThreadCredits = try CodexThreadCreditUsageReader.estimate(
-                from: usageURL.path, matching: matchingUsage, validatePath: false)
             let rewrittenDaily = try CodexDailyTokenUsageReader.readRecentHours(
                 from: [usageURL.path], now: now, calendar: calendar)
-            expect(rewrittenThreadCredits?.credits == 125
-                   && rewrittenDaily.chartCreditTotals.values.reduce(0, { $0 + $1.credits }) == 125
-                   && rewrittenDaily.todayTokens == 1_000_000,
-                   "same-length usage rewrites rebuild both credits without double counting tokens")
+            expect(rewrittenDaily.todayTokens == 2_000_000,
+                   "same-length usage rewrites update tokens without double counting")
 
             let oversizedInteger: Int64 = 9_007_199_254_740_992
             let inconsistentURL = directory.appendingPathComponent("inconsistent-counts.jsonl")
@@ -425,15 +359,8 @@ struct ParserChecks {
             try FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: inconsistentURL.path)
             let inconsistentDaily = try CodexDailyTokenUsageReader.readRecentHours(
                 from: [inconsistentURL.path], now: now, calendar: calendar)
-            matchingUsage.inputTokens = oversizedInteger
-            matchingUsage.outputTokens = 1
-            matchingUsage.totalTokens = oversizedInteger
-            let inconsistentCredits = try CodexThreadCreditUsageReader.estimate(
-                from: inconsistentURL.path, matching: matchingUsage, validatePath: false)
-            expect(inconsistentDaily.chartCreditTotals.values.reduce(0, { $0 + $1.credits }) == 0
-                   && inconsistentDaily.chartCreditTotals.values.reduce(0, { $0 + $1.unpricedCalls }) == 1
-                   && inconsistentCredits == nil,
-                   "inconsistent token counts above Double precision stay unpriced in both readers")
+            expect(inconsistentDaily.todayTokens == oversizedInteger,
+                   "daily token counts retain exact values above Double precision")
         } catch {
             expect(false, "review boundary regressions: \(error.localizedDescription)")
         }
@@ -710,6 +637,21 @@ struct ParserChecks {
                "stationary token tooltips reflect new counters without a mouse event")
         expect(context.resolved(in: snapshot) == .context(threadID: thread.id, rank: 0, usage: usage),
                "stationary context tooltips reflect new context usage")
+        let mixed = IslandPopoverContent.context(threadID: thread.id, rank: 1, usage: nil)
+        expect(mixed.resolved(in: snapshot, dashboardThreads: [nil, thread])
+               == .context(threadID: thread.id, rank: 1, usage: usage),
+               "a Codex tooltip can follow a row below a recent AGY session")
+        expect(context.resolved(in: snapshot, dashboardThreads: [nil, thread]) == nil,
+               "an AGY insertion dismisses a Codex tooltip from its old row")
+        let agyContext = IslandPopoverContent.agyContext(sessionID: "gemini-session", rank: 1, usage: nil)
+        let agyUsage = ThreadContextUsage(used: 495_000, capacity: 512_000)
+        expect(agyContext.resolved(in: snapshot) { rank in
+            rank == 1 ? ("gemini-session", agyUsage) : nil
+        } == .agyContext(sessionID: "gemini-session", rank: 1, usage: agyUsage),
+               "an AGY context popover reads the latest usage from the hovered session")
+        expect(agyContext.resolved(in: snapshot) { rank in
+            rank == 1 ? ("a-different-session", agyUsage) : nil
+        } == nil, "moving an AGY session dismisses the popover anchored to its old row")
         snapshot.recentThreads[0].tokenUsage = nil
         expect(token.resolved(in: snapshot) == nil,
                "lost usage dismisses a token tooltip instead of retaining stale counters")
@@ -735,8 +677,6 @@ struct ParserChecks {
         expect(reset.resolved(in: snapshot) == nil, "exhausted reset credits dismiss their tooltip")
         snapshot.resetCredits = nil
         expect(reset.resolved(in: snapshot) == nil, "unavailable reset credits dismiss their tooltip")
-        expect(IslandPopoverContent.chartLegend(.actual).resolved(in: snapshot) == .chartLegend(.actual),
-               "unrelated account refreshes preserve static chart explanations")
     }
 
     private static func checkTaskCompletionTransitions() {
@@ -863,20 +803,18 @@ struct ParserChecks {
             ) == nil,
             "missing plan stays hidden"
         )
-        for (account, quota, expectedPlan, expectedAllowance) in [
-            ("plus", "plus", CodexSubscriptionPlan.plus, 1_250.0),
-            ("pro", "prolite", .prolite, 12_500.0),
-            ("prolite", "pro", .prolite, 12_500.0),
-            ("pro", "pro", .pro, 25_000.0),
-            ("pro", "", .pro, 25_000.0),
-            (" PRO ", " PRO ", .pro, 25_000.0)
+        for (account, quota, expectedPlan) in [
+            ("plus", "plus", CodexSubscriptionPlan.plus),
+            ("pro", "prolite", .prolite),
+            ("prolite", "pro", .prolite),
+            ("pro", "pro", .pro),
+            ("pro", "", .pro),
+            (" PRO ", " PRO ", .pro)
         ] {
             let plan = CodexDisplayPolicy.subscriptionPlan(
                 accountPlanType: account, rateLimitPlanType: quota
             )
             expect(plan == expectedPlan, "account/quota precedence: \(account)/\(quota)")
-            expect(CodexDisplayPolicy.remainingCredits(plan: plan, remainingPercent: 100) == expectedAllowance,
-                   "resolved enum supplies its allowance independently of the badge: \(account)/\(quota)")
         }
         for (account, quota) in [("pro", "promax"), ("promax", "pro"), ("unknown", "promax")] {
             expect(CodexDisplayPolicy.subscriptionPlan(
@@ -890,20 +828,6 @@ struct ParserChecks {
         }
         expect(CodexDisplayPolicy.subscriptionPlan(accountPlanType: "unknown", rateLimitPlanType: "plus") == .plus,
                "unknown account plan can fall back to recognized quota metadata")
-        for plan in CodexSubscriptionPlan.allCases where ![.plus, .prolite, .pro, .promax].contains(plan) {
-            expect(CodexDisplayPolicy.remainingCredits(plan: plan, remainingPercent: 100) == nil,
-                   "no unconfirmed reference allowance for \(plan.rawValue)")
-        }
-        expect(CodexDisplayPolicy.remainingCredits(plan: nil, remainingPercent: 100) == nil,
-               "missing plan cannot produce a credits estimate")
-        expect(CodexDisplayPolicy.remainingCredits(plan: .pro, remainingPercent: -1) == 0,
-               "negative remaining quota is clamped")
-        expect(CodexDisplayPolicy.remainingCredits(plan: .pro, remainingPercent: 101) == 25_000,
-               "remaining estimate cannot exceed the reference allowance")
-        for percent in [Double.nan, .infinity, -.infinity] {
-            expect(CodexDisplayPolicy.remainingCredits(plan: .pro, remainingPercent: percent) == nil,
-                   "invalid quota does not produce a credits estimate")
-        }
     }
 
     private static func checkLanguageResolution() {
@@ -1157,11 +1081,11 @@ struct ParserChecks {
             .appendingPathComponent("Library/LaunchAgents")
             .appendingPathComponent("com.codexisland.app.login-item.plist")
         let appBundleURL = URL(
-            fileURLWithPath: "/Applications/Codex Island.app",
+            fileURLWithPath: "/Applications/x-island.app",
             isDirectory: true
         )
         let appExecutableURL = appBundleURL
-            .appendingPathComponent("Contents/MacOS/Codex Island")
+            .appendingPathComponent("Contents/MacOS/x-island")
         let bundleIdentifier = "com.codexisland.app"
         defer { try? fileManager.removeItem(at: directory) }
 
@@ -1653,73 +1577,18 @@ struct ParserChecks {
         )
     }
 
-    private static func checkCreditRateCard() {
-        // The official example has 20K uncached + 80K cached + 5K output.
-        // Rollouts express the first two together as input_tokens = 100K.
-        let credits = CodexCreditRateCard.credits(
-            model: "gpt-5.5", serviceTier: "default",
-            inputTokens: 100_000, cachedInputTokens: 80_000, outputTokens: 5_000
-        )
-        expect(credits == 7.25, "official credit example excludes cached input from the full input rate")
-        expect(
-            CodexCreditRateCard.credits(
-                model: "gpt-5.5", serviceTier: "priority",
-                inputTokens: 100_000, cachedInputTokens: 80_000, outputTokens: 5_000
-            ) == 18.125,
-            "Fast multiplies all three token rates"
-        )
-        expect(CodexCreditRateCard.rate(for: "openai/gpt-6-astra-2026-09-01")?.input == 250,
-               "dated model IDs resolve the exact documented model")
-        expect(CodexCreditRateCard.rate(for: "gpt-5.3-codex-spark") == nil,
-               "Spark is never assigned the Codex rate or shared quota")
-        expect(CodexCreditRateCard.rate(for: "gpt-5.4-mini")?.input == 18.75,
-               "mini uses its own documented rate")
-        expect(CodexCreditRateCard.rate(for: "gpt-6-astra-unknown") == nil,
-               "undocumented variants stay unpriced")
-        for (model, rate) in [
-            ("gpt-6.1-sol", CodexCreditRateCard.Rate(input: 50, cachedInput: 2.5, output: 250)),
-            ("gpt-6.1-terra", CodexCreditRateCard.Rate(input: 25, cachedInput: 1.25, output: 125)),
-            ("gpt-6-sol", CodexCreditRateCard.Rate(input: 50, cachedInput: 5, output: 250)),
-            ("gpt-6-luna", CodexCreditRateCard.Rate(input: 2.5, cachedInput: 0.25, output: 12.5))
-        ] {
-            expect(CodexCreditRateCard.rate(for: model) == rate,
-                   "\(model) uses its own official input, cache, and output rates")
-            expect(CodexCreditRateCard.rate(for: " openai/\(model.uppercased())-2026-09-30 ") == rate,
-                   "\(model) rates resolve provider-prefixed dated snapshots")
-            expect(CodexCreditRateCard.rate(for: "\(model)-unknown") == nil,
-                   "\(model) rates do not price undocumented variants")
-        }
-        for tier in ["default", "standard", "fast", "priority"] {
-            expect(CodexCreditRateCard.credits(
-                model: "gpt-6.1-terra", serviceTier: tier,
-                inputTokens: 100_000, cachedInputTokens: 80_000, outputTokens: 5_000
-            ).map { abs($0 - (tier == "fast" || tier == "priority" ? 3.0625 : 1.225)) < 0.000001 } == true,
-                   "GPT-6.1 Terra charges half the Sol rate and applies the subscription Fast multiplier for \(tier)")
-            expect(CodexCreditRateCard.credits(
-                model: "gpt-6.1-sol", serviceTier: tier,
-                inputTokens: 100_000, cachedInputTokens: 80_000, outputTokens: 5_000
-            ).map { abs($0 - (tier == "fast" || tier == "priority" ? 6.125 : 2.45)) < 0.000001 } == true,
-                   "GPT-6.1 Sol prices cached input separately and applies the subscription Fast multiplier for \(tier)")
-        }
-        expect(CodexCreditRateCard.rate(for: "gpt-6.1") == nil
-               && CodexCreditRateCard.rate(for: "gpt-6.1-sol-mini") == nil
-               && CodexCreditRateCard.rate(for: "gpt-6.1-terra-mini") == nil,
-               "GPT-6.1 support does not guess prices for undocumented models")
-        expect(CodexCreditRateCard.credits(
-            model: "gpt-6.1-terra", serviceTier: "ultrafast",
-            inputTokens: 100_000, cachedInputTokens: 80_000, outputTokens: 5_000
-        ) == nil, "Terra does not support Ultrafast pricing")
-        expect(CodexCreditRateCard.credits(
-            model: "gpt-6.1-sol", serviceTier: "ultrafast",
-            inputTokens: 100_000, cachedInputTokens: 80_000, outputTokens: 5_000
-        ) == 19.6, "GPT-6.1 Sol uses its documented Ultrafast multiplier")
-        expect(CodexCreditRateCard.credits(
-            model: "gpt-5.5", serviceTier: "default",
-            inputTokens: 100, cachedInputTokens: 101, outputTokens: 0
-        ) == nil, "invalid cache counts cannot become negative credit cost")
+    private static func checkPublishedRateCard() {
+        let configuration = CodexModelConfiguration.bundled
+        let terra = configuration?.rate(for: "gpt-6.1-terra")
+        expect(terra == .init(input: 1, cachedInput: 0.05, output: 5),
+               "reads the published Terra input, cache, and output prices in USD")
+        expect(configuration?.rate(for: " openai/GPT-6.1-TERRA-2026-09-30 ") == terra,
+               "dated model snapshots use the documented model rate")
+        expect(configuration?.rate(for: "gpt-6.1-terra-mini") == nil,
+               "undocumented variants do not inherit rates")
     }
 
-    private static func checkCreditUsageRollouts() {
+    private static func checkTokenUsageAcrossProviders() {
         let now = Date()
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!
@@ -1727,7 +1596,7 @@ struct ParserChecks {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("codex-island-priced-usage-\(UUID().uuidString)")
+            .appendingPathComponent("codex-island-concurrent-usage-\(UUID().uuidString)")
         defer {
             try? FileManager.default.removeItem(at: directory)
             CodexDailyTokenUsageReader.resetCacheForTesting()
@@ -1776,10 +1645,8 @@ struct ParserChecks {
             let usage = try CodexDailyTokenUsageReader.readRecentHours(
                 from: urls.map(\.path), now: now, calendar: calendar
             )
-            expect(abs(usage.chartCreditTotals.values.reduce(0) { $0 + $1.credits } - 816) < 0.000001,
-                   "chart credits sum concurrent calls without charging duplicate notifications")
-            expect(usage.chartCreditTotals.values.allSatisfy { $0.unpricedCalls == 0 },
-                   "complete token breakdowns produce fully priced chart buckets")
+            expect(usage.hourlyBuckets.reduce(Int64(0)) { $0 + $1.tokens } == 12_000_000,
+                   "concurrent session totals count each unique notification once")
 
             let customURL = directory.appendingPathComponent("custom-provider.jsonl")
             let customMeta = try line("session_meta", ["source": "cli", "model_provider": "custom"])
@@ -1790,10 +1657,8 @@ struct ParserChecks {
                 from: urls.map(\.path) + [customURL.path], now: now.addingTimeInterval(31),
                 calendar: calendar
             )
-            expect(abs(customUsage.chartCreditTotals.values.reduce(0) { $0 + $1.credits } - 816) < 0.000001,
-                   "third-party providers do not add invented ChatGPT credit costs")
-            expect(customUsage.chartCreditTotals.values.reduce(0) { $0 + $1.unpricedCalls } == 1,
-                   "third-party usage is marked unpriced without losing the known credit subtotal")
+            expect(customUsage.hourlyBuckets.reduce(Int64(0)) { $0 + $1.tokens } == 112_000_000,
+                   "actual tokens include independently recorded custom-provider calls")
 
             lines[0].append(try line("turn_context", ["model": "gpt-5.6-sol", "service_tier": "priority"], start.addingTimeInterval(900)))
             totals[0] += 1_000_000
@@ -1810,74 +1675,6 @@ struct ParserChecks {
             )
             expect(resumed.dailyBuckets.reduce(Int64(0)) { $0 + $1.tokens } == 14_000_000,
                    "switching Fast off keeps actual tokens unweighted")
-            expect(abs(resumed.chartCreditTotals.values.reduce(0) { $0 + $1.credits } - 1054) < 0.000001,
-                   "incremental chart credits retain Standard calls and apply Fast only to new calls")
-            expect(abs(resumed.chartCreditTotals.values.reduce(0) { $0 + $1.standardCredits } - 952) < 0.000001,
-                   "credit chart Standard prices every call without its Fast multiplier")
-            expect(abs(resumed.chartCreditTotals.values.reduce(0) { $0 + $1.wastedCredits } - 102) < 0.000001,
-                   "credit chart Wasted includes only the extra Fast cost")
-            let apiUsage = try CodexDailyTokenUsageReader.readRecentHours(
-                from: urls.map(\.path), now: now.addingTimeInterval(33), calendar: calendar,
-                usesChatGPTCredits: false
-            )
-            expect(apiUsage.chartCreditTotals.values.contains { $0.unpricedCalls > 0 },
-                   "non-ChatGPT chart usage cannot silently display zero credits")
-            let historyURL = directory.appendingPathComponent("chart-history.jsonl")
-            let old = start.addingTimeInterval(-10 * 86_400)
-            let oldSettings = try line("turn_context", ["model": "gpt-5.6-sol", "service_tier": "default"], old)
-            let first = try token(total: 1_000_000, last: 1_000_000, at: old)
-            let newSettings = try line("turn_context", ["model": "gpt-6-astra", "service_tier": "priority"])
-            let second = try token(total: 2_000_000, last: 1_000_000, at: start)
-            let oldMeta = try line("session_meta", ["source": "cli", "model_provider": "openai"], old)
-            try Data(([oldMeta, oldSettings, first, newSettings, second].joined(separator: "\n") + "\n").utf8).write(to: historyURL)
-            let history = try CodexDailyTokenUsageReader.readRecentHours(
-                from: [historyURL.path], now: now, calendar: calendar
-            )
-            let oldHour = calendar.dateInterval(of: .hour, for: old)!.start
-            let newHour = calendar.dateInterval(of: .hour, for: start)!.start
-            expect(history.chartCreditTotals[oldHour]?.credits == 68,
-                   "30-day chart retains historical priced calls")
-            expect(history.chartCreditTotals[newHour]?.standardCredits == 170
-                   && history.chartCreditTotals[newHour]?.wastedCredits == 255,
-                   "Astra Fast splits into Standard 170 plus extra 255 credits")
-            expect(history.chartCreditTotals[newHour]?.credits == 425,
-                   "switching models in one rollout prices each hour with its recorded model")
-            expect(history.chartCreditTotals[newHour]?.displayText(matching: 1_000_001) == "425.0 credits",
-                   "historical credits use local logs even when account history includes another computer")
-
-            let gpt6URL = directory.appendingPathComponent("gpt6-sol-luna-gpt61-sol.jsonl")
-            var gpt6Lines = [meta]
-            let calls = [
-                ("gpt-6-sol", "default"), ("gpt-6-sol", "priority"),
-                ("openai/gpt-6-luna-2026-09-23", "fast"), ("gpt-6-luna", "standard"),
-                ("gpt-6.1-sol", "default"), ("openai/gpt-6.1-sol-2026-09-30", "fast"),
-                ("gpt-6.1-terra", "standard"), ("openai/gpt-6.1-terra-2026-10-27", "priority")
-            ]
-            for (index, call) in calls.enumerated() {
-                let date = start.addingTimeInterval(Double(index * 60))
-                gpt6Lines.append(try line("turn_context", ["model": call.0, "service_tier": call.1], date))
-                gpt6Lines.append(try token(total: Int64(index + 1) * 1_000_000, last: 1_000_000,
-                                          at: date.addingTimeInterval(1)))
-            }
-            try Data((gpt6Lines.joined(separator: "\n") + "\n").utf8).write(to: gpt6URL)
-            let gpt6Usage = try CodexDailyTokenUsageReader.readRecentHours(
-                from: [gpt6URL.path], now: now, calendar: calendar
-            )
-            // Each call has 100K uncached input, 800K cache, and 100K output:
-            // Sol costs 34 / 85 credits; Luna costs 1.7 / 4.25 (Standard / Fast).
-            // GPT-6.1 Sol costs 32 / 80 because cached input is half the Sol rate.
-            // GPT-6.1 Terra costs 16 / 40, half the GPT-6.1 Sol rates.
-            expect(abs(gpt6Usage.chartCreditTotals.values.reduce(0) { $0 + $1.credits } - 292.95) < 0.000001
-                   && abs(gpt6Usage.chartCreditTotals.values.reduce(0) { $0 + $1.standardCredits } - 167.4) < 0.000001,
-                   "Sol, Luna, and GPT-6.1 Sol/Terra chart credits price each call using its own model and Fast setting")
-            expect(abs(gpt6Usage.chartCreditTotals.values.reduce(0) { $0 + $1.wastedCredits } - 125.55) < 0.000001,
-                   "mixed model chart overhead includes the GPT-6.1 Sol/Terra Fast surcharge")
-            expect(gpt6Usage.chartCreditTotals.values.allSatisfy { $0.unpricedCalls == 0 },
-                   "Sol, Luna, and GPT-6.1 Sol/Terra calls leave no gaps in chart credit coverage")
-            expect(gpt6Usage.hourlyBuckets.reduce(Int64(0)) { $0 + $1.tokens } == 8_000_000
-                   && gpt6Usage.dailyBuckets.reduce(Int64(0)) { $0 + $1.tokens } == 8_000_000,
-                   "Fast usage leaves actual hourly and daily tokens unchanged across models")
-
         } catch {
             expect(false, "priced rollout credits: \(error.localizedDescription)")
         }
@@ -1924,28 +1721,27 @@ struct ParserChecks {
         func read(_ url: URL) throws -> LocalTokenUsageSnapshot {
             try CodexDailyTokenUsageReader.readRecentHours(from: [url.path], now: now, calendar: calendar)
         }
-        func expectCost(_ snapshot: LocalTokenUsageSnapshot, _ credits: Double, unpriced: Int, _ message: String) {
-            expect(abs(snapshot.chartCreditTotals.values.reduce(0) { $0 + $1.credits } - credits) < 0.000001
-                   && snapshot.chartCreditTotals.values.reduce(0) { $0 + $1.unpricedCalls } == unpriced, message)
+        func expectTokens(_ snapshot: LocalTokenUsageSnapshot, _ tokens: Int64, _ message: String) {
+            expect(snapshot.dailyBuckets.reduce(Int64(0)) { $0 + $1.tokens } == tokens, message)
         }
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let url = directory.appendingPathComponent("large-settings.jsonl")
             let meta = try line("session_meta", ["source": "cli", "model_provider": "openai"])
             try Data((meta + settings("gpt-6-luna") + token(1)).utf8).write(to: url)
-            expectCost(try read(url), 1.7, unpriced: 0, "large-settings fixture starts at Luna pricing")
+            expectTokens(try read(url), 1_000_000, "the first model call appears in the daily chart")
             let context = try line("turn_context", ["model": "gpt-6-astra", "service_tier": "priority",
                 "collaboration_mode": ["mode": "default", "settings": ["model": "gpt-6-astra", "developer_instructions": instructions]]])
             expect(context.utf8.count > 64 * 1024, "large turn context exceeds the normal line buffer")
             try append(String(context.dropLast()), to: url)
-            expectCost(try read(url), 1.7, unpriced: 0, "uncommitted large settings do not change pricing")
+            expectTokens(try read(url), 1_000_000, "an uncommitted settings record does not change token totals")
             try append("\n" + token(2), to: url)
-            expectCost(try read(url), 426.7, unpriced: 0, "appended large turn context switches model and Fast pricing")
+            expectTokens(try read(url), 2_000_000, "a call after oversized settings still contributes its tokens")
             try append(settings("gpt-6-astra", provider: "custom", large: true) + token(3)
                        + settings("gpt-6-sol", tier: NSNull(), large: true) + token(4), to: url)
-            expectCost(try read(url), 460.7, unpriced: 1, "large settings preserve provider changes and explicit Standard resets")
+            expectTokens(try read(url), 4_000_000, "provider and tier changes preserve actual token counts")
             CodexDailyTokenUsageReader.resetCacheForTesting()
-            expectCost(try read(url), 460.7, unpriced: 1, "cold scans match incrementally applied large settings")
+            expectTokens(try read(url), 4_000_000, "cold and incremental scans agree with oversized settings")
 
             // A large unrelated record may mention settings in its text. It must
             // remain skipped rather than being decoded or interpreted as settings.
@@ -1953,9 +1749,9 @@ struct ParserChecks {
                 + String(repeating: "x", count: 16 * 1024 * 1024) + "\"},\"type\":\"response_item\"}\n"
             try append(image, to: url)
             let started = Date()
-            expectCost(try read(url), 460.7, unpriced: 1, "large image content cannot impersonate a settings record")
+            expectTokens(try read(url), 4_000_000, "the image tail adds no usage")
             CodexDailyTokenUsageReader.resetCacheForTesting()
-            expectCost(try read(url), 460.7, unpriced: 1, "cold daily scans skip a payload-first image without changing its surrounding prices")
+            expectTokens(try read(url), 4_000_000, "cold scans skip the large image without dropping surrounding tokens")
             let imageElapsed = Date().timeIntervalSince(started)
             print(String(format: "Daily usage payload-first 16 MB image cold and incremental scan: %.2f s", imageElapsed))
             expect(imageElapsed < 10, "skipping a payload-first 16 MB image remains bounded and fast")
@@ -1965,7 +1761,7 @@ struct ParserChecks {
             let rolled = try CodexDailyTokenUsageReader.readRecentHours(
                 from: [url.path], now: tomorrow, calendar: calendar
             )
-            expectCost(rolled, 462.4, unpriced: 1, "large configuration changes retain correct pricing as the cached day rolls forward")
+            expectTokens(rolled, 5_000_000, "the daily buckets keep both days after midnight")
             expect(rolled.todayTokens == 1_000_000, "day rollover keeps the new call separate from yesterday's tokens")
             CodexDailyTokenUsageReader.resetCacheForTesting()
             let rolledCold = try CodexDailyTokenUsageReader.readRecentHours(
@@ -1980,61 +1776,10 @@ struct ParserChecks {
             try Data((oldMeta + settings("gpt-6-luna", at: old) + token(1, at: old)
                       + settings("gpt-6-astra", tier: "priority", large: true, at: beforeRange)
                       + token(2, at: beforeRange) + token(3)).utf8).write(to: historyURL)
-            expectCost(try read(historyURL), 425, unpriced: 0, "backward baseline search retains large settings before the 30-day boundary")
+            expectTokens(try read(historyURL), 1_000_000, "backward scanning finds the preceding counter across a large settings line")
         } catch {
             expect(false, "large daily usage settings: \(error.localizedDescription)")
         }
-    }
-
-    private static func checkFastModeUsageMultipliers() {
-        expect(
-            CodexFastModeUsagePolicy.multiplier(for: "gpt-5.4") == 2.0,
-            "GPT-5.4 Fast usage counts as 2x Standard-mode quota"
-        )
-        expect(
-            CodexFastModeUsagePolicy.multiplier(for: " openai/GPT-5.4-codex ") == 2.0,
-            "GPT-5.4 family matching handles provider prefixes, suffixes, and case"
-        )
-        expect(
-            CodexFastModeUsagePolicy.multiplier(for: "gpt-5.5") == 2.5,
-            "GPT-5.5 Fast usage counts as 2.5x Standard-mode quota"
-        )
-        expect(
-            CodexFastModeUsagePolicy.multiplier(for: "gpt-5.6-sol") == 2.5,
-            "GPT-5.6 variants count as 2.5x Standard-mode quota"
-        )
-        expect(
-            CodexFastModeUsagePolicy.multiplier(for: "gpt-6-astra") == 2.5,
-            "GPT-6 Astra Fast usage counts as 2.5x Standard-mode quota"
-        )
-        expect(
-            CodexFastModeUsagePolicy.multiplier(for: " openai/GPT-6-ASTRA ") == 2.5,
-            "GPT-6 Astra matching handles provider prefixes, whitespace, and case"
-        )
-        for model in ["gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-sol", "gpt-6-luna"] {
-            expect(CodexFastModeUsagePolicy.multiplier(for: model) == 2.5,
-                   "\(model) Fast usage counts as 2.5x Standard-mode quota")
-            expect(CodexFastModeUsagePolicy.multiplier(for: " openai/\(model.uppercased())-2026-09-30 ") == 2.5,
-                   "\(model) Fast matching handles provider prefixes, case, whitespace, and dated snapshots")
-            expect(CodexFastModeUsagePolicy.multiplier(for: "\(model)2") == nil,
-                   "\(model) Fast support does not match unrelated names")
-        }
-        expect(
-            CodexFastModeUsagePolicy.multiplier(for: "gpt-6-astra2") == nil,
-            "Astra support does not match unrelated model names"
-        )
-        expect(
-            CodexFastModeUsagePolicy.multiplier(for: "gpt-6-future") == nil,
-            "Astra support does not assign a multiplier to every GPT-6 model"
-        )
-        expect(
-            CodexFastModeUsagePolicy.multiplier(for: "future-model") == nil,
-            "models outside the official Fast support list are not guessed"
-        )
-        expect(
-            CodexFastModeUsagePolicy.multiplier(for: nil) == nil,
-            "missing models are not assigned a guessed multiplier"
-        )
     }
 
     private static func checkDisplayModelNames() {
@@ -2450,12 +2195,6 @@ struct ParserChecks {
                    "\(identifier) system calendars preserve Gregorian account date keys in the local time zone")
             expect(timeline[1].tokens == 175,
                    "\(identifier) system calendars retain account history instead of displaying zeros")
-            let credits = CodexUsageTimeline.dailyCreditTotals(
-                from: [newYearNow: CodexChartCreditTotal(tokens: 175, credits: 2)],
-                calendar: systemCalendar
-            )
-            expect(credits["2026-01-02"]?.credits == 2 && credits.count == 1,
-                   "\(identifier) chart credits use the same Gregorian keys as token history")
         }
     }
 
@@ -2997,160 +2736,6 @@ struct ParserChecks {
         try? FileManager.default.removeItem(at: staleURL)
     }
 
-    private static func checkThreadCreditUsage() {
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("island-credit-checks-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        func line(_ object: JSONObject) throws -> String {
-            String(decoding: try JSONSerialization.data(withJSONObject: object), as: UTF8.self) + "\n"
-        }
-        func settings(_ model: String, tier: Any? = "default") throws -> String {
-            var payload: JSONObject = ["model": model]
-            if let tier { payload["service_tier"] = tier }
-            return try line(["type": "turn_context", "payload": payload])
-        }
-        func count(input: Int64, cache: Int64, output: Int64) -> JSONObject {
-            ["input_tokens": input, "cached_input_tokens": cache,
-             "output_tokens": output, "reasoning_output_tokens": output / 2,
-             "total_tokens": input + output]
-        }
-        let officialCounts = count(input: 100_000, cache: 80_000, output: 5_000)
-        func token(_ total: JSONObject, last: JSONObject?) throws -> String {
-            var info: JSONObject = ["total_token_usage": total]
-            if let last { info["last_token_usage"] = last }
-            return try line(["type": "event_msg", "payload": ["type": "token_count", "info": info]])
-        }
-        func write(_ content: String, to url: URL) throws {
-            try Data(content.utf8).write(to: url, options: .atomic)
-        }
-        func append(_ content: String, to url: URL) throws {
-            let handle = try FileHandle(forWritingTo: url)
-            defer { try? handle.close() }
-            try handle.seekToEnd()
-            try handle.write(contentsOf: Data(content.utf8))
-        }
-        func estimate(_ url: URL) throws -> CodexThreadCreditEstimate? {
-            guard let usage = try CodexThreadActivityReader.readLatest(
-                from: url.path, validatePath: false
-            ).tokenUsage else { return nil }
-            return try CodexThreadCreditUsageReader.estimate(
-                from: url.path, matching: usage, validatePath: false
-            )
-        }
-        func expectCredits(_ value: CodexThreadCreditEstimate?, _ expected: Double, _ message: String) {
-            expect(value.map { abs($0.credits - expected) < 0.000_001 } == true, message)
-        }
-
-        do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let url = directory.appendingPathComponent("mixed.jsonl")
-            let official = try token(officialCounts, last: officialCounts)
-            try write(settings("gpt-5.5") + official, to: url)
-            expectCredits(try estimate(url), 7.25, "thread credits match the official 7.25 example without charging reasoning twice")
-            if let baseline = CodexCreditConfiguration.current,
-               let index = baseline.models.firstIndex(where: { $0.id == "gpt-5.5" }) {
-                var changed = baseline
-                let model = baseline.models[index]
-                changed.models[index] = .init(id: model.id, verifiedOn: model.verifiedOn,
-                    rate: .init(input: model.rate.input * 2, cachedInput: model.rate.cachedInput * 2, output: model.rate.output * 2))
-                CodexCreditConfiguration.activate(changed)
-                expectCredits(try estimate(url), 14.5, "runtime rate update invalidates unchanged thread cache")
-                CodexCreditConfiguration.activate(baseline)
-                expectCredits(try estimate(url), 7.25, "restoring a rate invalidates cached estimates")
-            }
-            try append(official, to: url)
-            expectCredits(try estimate(url), 7.25, "duplicate token notifications do not increase credits")
-
-            let astraCall = count(input: 10_000, cache: 8_000, output: 1_000)
-            let afterAstra = count(input: 110_000, cache: 88_000, output: 6_000)
-            try append(settings("gpt-6-astra", tier: "priority") + token(afterAstra, last: astraCall), to: url)
-            expectCredits(try estimate(url), 12.125, "model changes and Fast apply only to their own calls")
-            let afterSol = count(input: 120_000, cache: 96_000, output: 7_000)
-            try append(settings("gpt-5.6-sol", tier: NSNull()) + token(afterSol, last: astraCall), to: url)
-            expectCredits(try estimate(url), 12.905, "explicit null returns to Standard without repricing past Fast calls")
-
-            let hugeResponse = try line(["type": "response_item", "payload": ["text": String(repeating: "x", count: 1_100_000)]])
-            let afterAnotherSol = count(input: 130_000, cache: 104_000, output: 8_000)
-            let next = try token(afterAnotherSol, last: astraCall)
-            try append(hugeResponse + String(next.prefix(next.count / 2)), to: url)
-            expectCredits(try estimate(url), 12.905, "large tool output and an incomplete token line preserve prior credits")
-            try append(String(next.dropFirst(next.count / 2)), to: url)
-            expectCredits(try estimate(url), 13.685, "completed appended token lines are charged once")
-
-            let afterUnknown = count(input: 140_000, cache: 112_000, output: 9_000)
-            try append(settings("unknown-model") + token(afterUnknown, last: astraCall), to: url)
-            let unknownEstimate = try estimate(url)
-            expect(unknownEstimate == nil, "unknown model cost is not shown as a complete total")
-            try append(settings("gpt-5.5") + official, to: url)
-            expectCredits(try estimate(url), 7.25, "counter resets keep credits aligned with the displayed token total")
-
-            try write(settings("gpt-5.5", tier: "priority") + official, to: url)
-            expectCredits(try estimate(url), 18.125, "file replacement invalidates the credit cache")
-            let standardURL = directory.appendingPathComponent("standard.jsonl")
-            try write(settings("gpt-5.5", tier: nil) + official, to: standardURL)
-            let standard = try estimate(standardURL)
-            expectCredits(standard, 7.25, "separate sessions retain independent Fast settings")
-            expect(standard?.assumesStandardTier == true, "missing tier is disclosed as a Standard assumption")
-
-            let gpt6URL = directory.appendingPathComponent("gpt6-sol-luna.jsonl")
-            try write(settings("gpt-6-sol", tier: "priority") + official, to: gpt6URL)
-            expectCredits(try estimate(gpt6URL), 6.625, "Sol Fast uses its own credit rates")
-            let doubled = count(input: 200_000, cache: 160_000, output: 10_000)
-            try append(settings("gpt-6-luna", tier: "fast") + token(doubled, last: officialCounts), to: gpt6URL)
-            expectCredits(try estimate(gpt6URL), 6.95625, "switching to Luna Fast preserves earlier Sol costs")
-            let tripled = count(input: 300_000, cache: 240_000, output: 15_000)
-            try append(settings("gpt-6-luna", tier: NSNull()) + token(tripled, last: officialCounts), to: gpt6URL)
-            expectCredits(try estimate(gpt6URL), 7.08875, "disabling Luna Fast prices only the new call at Standard")
-            let quadrupled = count(input: 400_000, cache: 320_000, output: 20_000)
-            try append(settings("openai/gpt-6.1-sol-2026-09-30", tier: "fast") + token(quadrupled, last: officialCounts), to: gpt6URL)
-            expectCredits(try estimate(gpt6URL), 13.21375, "switching to GPT-6.1 Sol Fast uses its reduced cache rate without repricing prior calls")
-            let quintupled = count(input: 500_000, cache: 400_000, output: 25_000)
-            try append(settings("gpt-6.1-sol", tier: NSNull()) + token(quintupled, last: officialCounts), to: gpt6URL)
-            expectCredits(try estimate(gpt6URL), 15.66375, "disabling GPT-6.1 Sol Fast preserves the previous Fast cost and prices the new call at Standard")
-            let sextupled = count(input: 600_000, cache: 480_000, output: 30_000)
-            try append(settings("openai/gpt-6.1-terra-2026-10-27", tier: "priority") + token(sextupled, last: officialCounts), to: gpt6URL)
-            expectCredits(try estimate(gpt6URL), 18.72625, "switching to Terra Fast preserves earlier model costs")
-            let septupled = count(input: 700_000, cache: 560_000, output: 35_000)
-            let terraStandard = try settings("gpt-6.1-terra", tier: NSNull()) + token(septupled, last: officialCounts)
-            try append(terraStandard, to: gpt6URL)
-            expectCredits(try estimate(gpt6URL), 19.95125, "disabling Terra Fast prices only the new call at Standard")
-            try append(terraStandard, to: gpt6URL)
-            expectCredits(try estimate(gpt6URL), 19.95125, "duplicate Terra usage notifications do not increase credits")
-
-            let jumpURL = directory.appendingPathComponent("jump.jsonl")
-            try write(settings("gpt-5.5") + token(afterAstra, last: astraCall), to: jumpURL)
-            let jumpEstimate = try estimate(jumpURL)
-            expect(jumpEstimate == nil, "unattributed inherited usage is not priced using the latest model")
-            try write(settings("gpt-5.5") + token(officialCounts, last: nil), to: jumpURL)
-            let missingEstimate = try estimate(jumpURL)
-            expect(missingEstimate == nil, "missing per-call details do not fabricate historical pricing")
-            let customMeta = try line(["type": "session_meta", "payload": ["model_provider": "custom"]])
-            try write(customMeta + settings("gpt-5.5") + official, to: jumpURL)
-            let customEstimate = try estimate(jumpURL)
-            expect(customEstimate == nil, "custom provider does not inherit OpenAI credit prices")
-            try write(settings("gpt-5.5", tier: "flex") + official, to: jumpURL)
-            let flexEstimate = try estimate(jumpURL)
-            expect(flexEstimate == nil, "unlisted service tiers do not inherit Standard pricing")
-
-            let screenshotURL = directory.appendingPathComponent("screenshot.jsonl")
-            let screenshotCounts = count(input: 1_266_278, cache: 1_199_104, output: 6_717)
-            try write(settings("gpt-6-astra") + token(screenshotCounts, last: screenshotCounts), to: screenshotURL)
-            let screenshot = try estimate(screenshotURL)
-            expectCredits(screenshot, 55.16735, "user screenshot tokens cost 55.16735 Astra Standard credits")
-            expect(screenshot?.displayText == "55.2 credits", "credit label rounds only the final sum")
-            let mismatched = ThreadTokenUsage(inputTokens: 1, cachedInputTokens: 0, outputTokens: 0,
-                                             reasoningOutputTokens: 0, totalTokens: 1)
-            let stale = try CodexThreadCreditUsageReader.estimate(
-                from: screenshotURL.path, matching: mismatched, validatePath: false
-            )
-            expect(stale == nil, "credits from a newer scan cannot be paired with an older token snapshot")
-            expect(CodexThreadCreditEstimate(credits: 0.001).displayText == "<0.1 credits", "small positive costs do not round to zero")
-        } catch {
-            expect(false, "thread credit usage: \(error.localizedDescription)")
-        }
-    }
-
     private static func checkOversizedUsageRecords() {
         let fm = FileManager.default
         let directory = fm.temporaryDirectory.appendingPathComponent("island-oversized-usage-\(UUID())")
@@ -3193,29 +2778,17 @@ struct ParserChecks {
             try handle.seekToEnd()
             try handle.write(contentsOf: data)
         }
-        func thread(_ url: URL, _ n: Int64) throws -> CodexThreadCreditEstimate? {
-            try CodexThreadCreditUsageReader.estimate(from: url.path, matching: ThreadTokenUsage(
-                inputTokens: n * 900_000, cachedInputTokens: n * 800_000,
-                outputTokens: n * 100_000, reasoningOutputTokens: 0, totalTokens: n * 1_000_000
-            ), validatePath: false)
-        }
         func daily(_ url: URL) throws -> LocalTokenUsageSnapshot {
             try fm.setAttributes([.modificationDate: now], ofItemAtPath: url.path)
             return try CodexDailyTokenUsageReader.readRecentHours(from: [url.path], now: now, calendar: calendar)
         }
-        func verify(_ url: URL, _ n: Int64, _ credits: Double, unpriced: Int = 0, _ message: String) throws {
-            let estimate = try thread(url, n)
-            expect(unpriced > 0 ? estimate == nil : estimate.map { abs($0.credits - credits) < 0.000001 } == true,
-                   "thread credits: \(message)")
+        func verify(_ url: URL, _ n: Int64, _ message: String) throws {
             let snapshot = try daily(url)
-            expect(snapshot.todayTokens == n * 1_000_000
-                   && abs(snapshot.chartCreditTotals.values.reduce(0) { $0 + $1.credits } - credits) < 0.000001
-                   && snapshot.chartCreditTotals.values.reduce(0) { $0 + $1.unpricedCalls } == unpriced,
-                   "daily credits and tokens: \(message)")
+            expect(snapshot.todayTokens == n * 1_000_000, message)
         }
         do {
             try fm.createDirectory(at: directory, withIntermediateDirectories: true)
-            expect(instructions.utf8.count > 1024 * 1024, "oversized usage fixtures exceed both readers' former limits")
+            expect(instructions.utf8.count > 1024 * 1024, "oversized usage fixtures exceed the normal record size limit")
             let url = directory.appendingPathComponent("mixed.jsonl")
             let meta = try line("session_meta", ["source": "cli", "model_provider": "openai"])
             let luna = try line("turn_context", ["model": "gpt-6-luna", "service_tier": "default"])
@@ -3223,36 +2796,34 @@ struct ParserChecks {
             let ultrafast = try line("turn_context", ["model": "gpt-6.2-sol", "service_tier": "ultrafast"])
             let fast = try line("turn_context", ["model": "gpt-6.2-sol", "service_tier": "priority"])
             try Data((meta + ultrafast + token(1) + fast + token(2)).utf8).write(to: ultrafastURL)
-            try verify(ultrafastURL, 2, 256, "each call uses its own Ultrafast or Fast multiplier")
-            let standard = try daily(ultrafastURL).chartCreditTotals.values.reduce(0) { $0 + $1.standardCredits }
-            expect(abs(standard - 64) < 0.000001, "chart keeps the Standard baseline for both speed tiers")
+            try verify(ultrafastURL, 2, "both speed tiers contribute actual tokens")
             try Data((meta + luna + token(1)).utf8).write(to: url)
-            try verify(url, 1, 1.7, "initial Luna call")
+            try verify(url, 1, "initial Luna call")
             let unrelated = try line("response_item", ["type": "function_call_output",
                 "output": "turn_context thread_settings_applied " + instructions,
                 "nested": ["type": "turn_context", "payload": ["model": "gpt-6-astra"]]
             ])
             try append(Data((unrelated + token(2)).utf8), to: url)
-            try verify(url, 2, 3.4, "settings words in large tool output do not change the model")
+            try verify(url, 2, "large tool output does not add tokens")
 
             let context = try settings(["model": "gpt-6-astra", "service_tier": "priority"], context: true)
             try append(Data(context.dropLast().utf8), to: url)
-            try verify(url, 2, 3.4, "a large valid JSON tail is not committed before its newline")
+            try verify(url, 2, "a large valid JSON tail is not committed before its newline")
             let largeToken = try token(3, large: true)
             let bytes = Data(largeToken.utf8)
             try append(Data("\n".utf8) + bytes.prefix(65_537), to: url)
-            try verify(url, 2, 3.4, "an incomplete oversized token event does not advance counters")
+            try verify(url, 2, "an incomplete oversized token event does not advance counters")
             try append(Data(bytes.dropFirst(65_537)), to: url)
-            try verify(url, 3, 428.4, "large context and token records apply Astra Fast once")
+            try verify(url, 3, "large context and token records count the new call once")
             try append(Data((settings(["service_tier": NSNull()]) + token(4)).utf8), to: url)
-            try verify(url, 4, 598.4, "large partial settings retain the model and reset Fast")
+            try verify(url, 4, "calls after partial settings count their tokens")
             let cold = directory.appendingPathComponent("cold.jsonl")
             try fm.copyItem(at: url, to: cold)
-            try verify(cold, 4, 598.4, "cold and incremental reads agree across field ordering and large records")
+            try verify(cold, 4, "cold and incremental reads agree across field ordering and large records")
             try append(Data((settings(["model": "gpt-6-luna", "model_provider_id": "custom"]) + token(5)).utf8), to: url)
-            try verify(url, 5, 598.4, unpriced: 1, "large provider changes cannot inherit OpenAI prices")
+            try verify(url, 5, "custom-provider calls contribute actual tokens")
             try append(Data((settings(["model_provider_id": "openai"]) + token(6)).utf8), to: url)
-            try verify(url, 6, 600.1, unpriced: 1, "restoring the provider does not invent costs for the unknown call")
+            try verify(url, 6, "switching providers keeps all recorded tokens")
 
             // Backward baseline discovery must retain an oversized old token
             // counter, or its repeated notification today becomes a new call.
@@ -3262,12 +2833,11 @@ struct ParserChecks {
             let oldContext = try line("turn_context", ["model": "gpt-6-luna", "service_tier": "default"], at: old)
             try Data((oldMeta + oldContext + token(1, large: true, at: old) + token(1)).utf8).write(to: history)
             let repeated = try daily(history)
-            expect(repeated.todayTokens == 0 && repeated.chartCreditTotals.values.allSatisfy { $0.tokens == 0 },
+            expect(repeated.todayTokens == 0,
                    "backward scans retain large counters before the visible range and suppress duplicate notifications")
             try append(Data(token(2).utf8), to: history)
             let advanced = try daily(history)
-            expect(advanced.todayTokens == 1_000_000
-                   && abs(advanced.chartCreditTotals.values.reduce(0) { $0 + $1.credits } - 1.7) < 0.000001,
+            expect(advanced.todayTokens == 1_000_000,
                    "appends advance a large historical baseline by exactly the new call")
             CodexDailyTokenUsageReader.resetCacheForTesting()
             let coldHistory = try daily(history)
@@ -3281,8 +2851,7 @@ struct ParserChecks {
                 let pending = try daily(headerURL)
                 expect(pending.todayTokens == 0, "an incomplete large session header remains pending")
                 try append(Data(header.utf8.dropFirst(700_000)) + Data((luna + token(1)).utf8), to: headerURL)
-                try verify(headerURL, 1, provider == "openai" ? 1.7 : 0,
-                           unpriced: provider == "openai" ? 0 : 1,
+                try verify(headerURL, 1,
                            "large session metadata preserves its source and provider after append")
             }
 
@@ -3301,8 +2870,7 @@ struct ParserChecks {
                 expect(pending.todayTokens == 0, "\(kind) excludes inherited history while its large boundary is uncommitted")
                 try append(Data(("\n" + token(2)).utf8), to: child)
                 let warm = try daily(child)
-                expect(warm.todayTokens == 1_000_000
-                       && abs(warm.chartCreditTotals.values.reduce(0) { $0 + $1.credits } - 1.7) < 0.000001,
+                expect(warm.todayTokens == 1_000_000,
                        "\(kind) recognizes its large activity boundary and counts only its own call")
                 CodexDailyTokenUsageReader.resetCacheForTesting()
                 let cold = try daily(child)
@@ -3493,9 +3061,6 @@ struct ParserChecks {
                     let ready = try CodexDailyTokenUsageReader.readRecentHours(from: [url.path], now: now, calendar: calendar)
                     expect(ready.todayTokens == 1100,
                            "\(source) usage recovers after its initially incomplete header is appended, excluding inherited calls")
-                    let credits = ready.chartCreditTotals.values.reduce(0) { $0 + $1.credits }
-                    expect(abs(credits - 0.075) < 0.000001,
-                           "\(source) initialization restores provider and runtime settings for credit pricing")
                     let repeated = try CodexDailyTokenUsageReader.readRecentHours(from: [url.path], now: now, calendar: calendar)
                     expect(repeated == ready, "repeated reads of an initialized \(source) rollout do not count usage twice")
                 }
@@ -3634,27 +3199,6 @@ struct ParserChecks {
             expect(
                 appendedModelWeightedSnapshot.todayTokens == 700,
                 "incremental scans count actual tokens when switching to priority"
-            )
-
-            let nonChatGPTSnapshot = try CodexDailyTokenUsageReader.readRecentHours(
-                from: [modelWeighted.path],
-                now: now,
-                calendar: calendar,
-                usesChatGPTCredits: false
-            )
-            expect(
-                nonChatGPTSnapshot.todayTokens == 700,
-                "API-key usage retains the same actual token count"
-            )
-            let reenabledChatGPTSnapshot = try CodexDailyTokenUsageReader.readRecentHours(
-                from: [modelWeighted.path],
-                now: now,
-                calendar: calendar,
-                usesChatGPTCredits: true
-            )
-            expect(
-                reenabledChatGPTSnapshot.todayTokens == 700,
-                "switching back to ChatGPT preserves the actual token count"
             )
 
             CodexDailyTokenUsageReader.resetCacheForTesting()
@@ -4252,8 +3796,7 @@ struct ParserChecks {
             let forkUsage = try CodexDailyTokenUsageReader.readRecentHours(
                 from: [forked.path],
                 now: now,
-                calendar: calendar,
-                usesChatGPTCredits: true
+                calendar: calendar
             )
             expect(
                 forkUsage.todayTokens == 99,
@@ -4383,8 +3926,7 @@ struct ParserChecks {
             let readyUsage = try CodexDailyTokenUsageReader.readRecentHours(
                 from: [pendingSubagent.path],
                 now: now,
-                calendar: calendar,
-                usesChatGPTCredits: true
+                calendar: calendar
             )
             expect(
                 readyUsage.todayTokens == 80,
@@ -4409,10 +3951,8 @@ struct ParserChecks {
                 from: [pricedChild.path], now: now, calendar: calendar
             )
             expect(
-                childUsage.todayTokens == 1_000_000
-                    && childUsage.chartCreditTotals.values.reduce(0) { $0 + $1.credits } == 2.5
-                    && childUsage.chartCreditTotals.values.reduce(0) { $0 + $1.unpricedCalls } == 0,
-                "same-timestamp inherited calls supply settings without adding tokens or credits"
+                childUsage.todayTokens == 1_000_000,
+                "same-timestamp inherited calls do not add tokens"
             )
             try appendLines([pricedInputToken(total: 3_000_000)], to: pricedChild)
             let appendedChildUsage = try CodexDailyTokenUsageReader.readRecentHours(
@@ -4425,8 +3965,7 @@ struct ParserChecks {
             )
             expect(
                 appendedChildUsage == coldChildUsage
-                    && coldChildUsage.todayTokens == 2_000_000
-                    && coldChildUsage.chartCreditTotals.values.reduce(0) { $0 + $1.credits } == 5,
+                    && coldChildUsage.todayTokens == 2_000_000,
                 "cold and appended child usage count each new call once across the byte boundary"
             )
 

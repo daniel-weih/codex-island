@@ -13,16 +13,15 @@ MODULE_CACHE="$ROOT_DIR/.build/test-module-cache"
 "$ROOT_DIR/scripts/test-installer.sh"
 
 mkdir -p "$OUTPUT_DIR"
-mkdir -p "$OUTPUT_DIR/CodexIsland_CodexIsland.bundle"
-cp "$ROOT_DIR/Sources/CodexIsland/Resources/CodexCreditRates.json" "$OUTPUT_DIR/CodexIsland_CodexIsland.bundle/"
+mkdir -p "$OUTPUT_DIR/x-island_CodexIsland.bundle"
+cp "$ROOT_DIR/Sources/CodexIsland/Resources/ModelTokenPrices.json" "$OUTPUT_DIR/x-island_CodexIsland.bundle/"
 mkdir -p "$SCREENSHOT_OUTPUT_DIR"
 swiftc \
     -module-cache-path "$MODULE_CACHE" \
     -parse-as-library \
     "$ROOT_DIR/Sources/CodexIsland/CodexModels.swift" \
-    "$ROOT_DIR/Sources/CodexIsland/CodexCreditRateCard.swift" \
     "$ROOT_DIR/Sources/CodexIsland/AppResources.swift" \
-    "$ROOT_DIR/Sources/CodexIsland/CodexCreditConfiguration.swift" \
+    "$ROOT_DIR/Sources/CodexIsland/CodexModelConfiguration.swift" \
     "$ROOT_DIR/Sources/CodexIsland/IslandLanguage.swift" \
     "$ROOT_DIR/Sources/CodexIsland/IslandPopoverContent.swift" \
     "$ROOT_DIR/Sources/CodexIsland/IslandDisplaySelection.swift" \
@@ -35,7 +34,6 @@ swiftc \
     "$ROOT_DIR/Sources/CodexIsland/CodexThreadSettingsReader.swift" \
     "$ROOT_DIR/Sources/CodexIsland/CodexThreadServiceTierReader.swift" \
     "$ROOT_DIR/Sources/CodexIsland/CodexThreadActivityReader.swift" \
-    "$ROOT_DIR/Sources/CodexIsland/CodexThreadCreditUsageReader.swift" \
     "$ROOT_DIR/Sources/CodexIsland/CodexDailyTokenUsageReader.swift" \
     "$ROOT_DIR/Tests/ParserChecks/main.swift" \
     -o "$OUTPUT"

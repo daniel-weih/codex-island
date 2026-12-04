@@ -24,7 +24,7 @@ enum InstallerMain {
                 var installer = AppInstaller()
                 installer.stopApplication = InstalledApplication.stop
                 let outcome = try installer.install(from: URL(fileURLWithPath: arguments[2]), to: URL(fileURLWithPath: arguments[4]))
-                print(outcome == .alreadyInstalled ? "Codex Island is already installed" : "Codex Island installed successfully")
+                print(outcome == .alreadyInstalled ? "x-island is already installed" : "x-island installed successfully")
             } catch { fail(error) }
             return
         }
@@ -51,12 +51,12 @@ final class InstallerDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 200),
                           styleMask: [.titled], backing: .buffered, defer: false)
-        window.title = InstallerText.choose("安装或更新 Codex Island", "Install or Update Codex Island")
+        window.title = InstallerText.choose("安装或更新 x-island", "Install or Update x-island")
         window.isReleasedWhenClosed = false
         let icon = NSImageView(frame: NSRect(x: 30, y: 93, width: 64, height: 64))
         icon.image = NSApp.applicationIconImage
         window.contentView?.addSubview(icon)
-        let title = NSTextField(labelWithString: InstallerText.choose("正在准备 Codex Island", "Preparing Codex Island"))
+        let title = NSTextField(labelWithString: InstallerText.choose("正在准备 x-island", "Preparing x-island"))
         title.font = .systemFont(ofSize: 19, weight: .semibold)
         title.frame = NSRect(x: 112, y: 128, width: 325, height: 26)
         window.contentView?.addSubview(title)
@@ -113,8 +113,8 @@ final class InstallerDelegate: NSObject, NSApplicationDelegate {
         // while Launch Services opens (or activates) the installed application.
         installing = false
         status.stringValue = outcome == .alreadyInstalled
-            ? InstallerText.choose("已安装当前版本，正在打开…", "Already installed. Opening Codex Island…")
-            : InstallerText.choose("安装完成，正在打开…", "Installed. Opening Codex Island…")
+            ? InstallerText.choose("已安装当前版本，正在打开…", "Already installed. Opening x-island…")
+            : InstallerText.choose("安装完成，正在打开…", "Installed. Opening x-island…")
         window.orderOut(nil)
         let handoff = InstallerLaunchHandoff()
         launchHandoff = handoff
@@ -129,8 +129,8 @@ final class InstallerDelegate: NSObject, NSApplicationDelegate {
                 let alert = NSAlert()
                 alert.messageText = InstallerText.choose("安装已完成", "Installation complete")
                 alert.informativeText = InstallerText.choose(
-                    "可从“应用程序”打开 Codex Island。\n\(error.localizedDescription)",
-                    "Open Codex Island from Applications.\n\(error.localizedDescription)")
+                    "可从“应用程序”打开 x-island。\n\(error.localizedDescription)",
+                    "Open x-island from Applications.\n\(error.localizedDescription)")
                 alert.runModal()
             }
             NSApp.terminate(nil)
@@ -141,7 +141,7 @@ final class InstallerDelegate: NSObject, NSApplicationDelegate {
         installing = false
         status.stringValue = InstallerText.choose("安装未完成", "Installation did not complete")
         let alert = NSAlert()
-        alert.messageText = InstallerText.choose("无法安装 Codex Island", "Could not install Codex Island")
+        alert.messageText = InstallerText.choose("无法安装 x-island", "Could not install x-island")
         alert.informativeText = error.localizedDescription
         alert.addButton(withTitle: InstallerText.choose("重试", "Retry"))
         alert.addButton(withTitle: InstallerText.choose("关闭", "Close"))

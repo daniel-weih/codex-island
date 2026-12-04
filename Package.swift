@@ -3,12 +3,12 @@
 import PackageDescription
 
 let package = Package(
-    name: "CodexIsland",
+    name: "x-island",
     platforms: [
         .macOS(.v13)
     ],
     products: [
-        .executable(name: "CodexIsland", targets: ["CodexIsland"])
+        .executable(name: "x-island", targets: ["CodexIsland"])
     ],
     targets: [
         .executableTarget(

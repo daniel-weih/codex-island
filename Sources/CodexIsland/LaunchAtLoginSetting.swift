@@ -36,7 +36,7 @@ struct LaunchAtLoginBackend {
         let appBundleURL = Bundle.main.bundleURL
         let appExecutableURL = Bundle.main.executableURL
             ?? appBundleURL.appendingPathComponent(
-                "Contents/MacOS/Codex Island"
+                "Contents/MacOS/x-island"
             )
         let launchAgentsDirectory = fileManager.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/LaunchAgents", isDirectory: true)

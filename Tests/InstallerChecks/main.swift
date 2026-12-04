@@ -12,20 +12,21 @@ enum InstallerChecks {
         defer { try? fm.removeItem(at: root) }
         var passed = 0
 
-        func fixture(_ app: URL, marker: String, id: String = AppInstaller.bundleIdentifier) throws {
+        func fixture(_ app: URL, marker: String, id: String = AppInstaller.bundleIdentifier,
+                     executableName: String = AppInstaller.executableName) throws {
             let macOS = app.appendingPathComponent("Contents/MacOS")
             try fm.createDirectory(at: macOS, withIntermediateDirectories: true)
             let data = try PropertyListSerialization.data(fromPropertyList: [
-                "CFBundleIdentifier": id, "CFBundlePackageType": "APPL", "CFBundleExecutable": "Codex Island",
+                "CFBundleIdentifier": id, "CFBundlePackageType": "APPL", "CFBundleExecutable": executableName,
                 "CFBundleVersion": "1"
             ], format: .xml, options: 0)
             try data.write(to: app.appendingPathComponent("Contents/Info.plist"))
-            let executable = macOS.appendingPathComponent("Codex Island")
+            let executable = macOS.appendingPathComponent(executableName)
             try Data(marker.utf8).write(to: executable)
             try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
         }
-        func marker(_ app: URL) -> String? {
-            try? String(contentsOf: app.appendingPathComponent("Contents/MacOS/Codex Island"), encoding: .utf8)
+        func marker(_ app: URL, executableName: String = AppInstaller.executableName) -> String? {
+            try? String(contentsOf: app.appendingPathComponent("Contents/MacOS/\(executableName)"), encoding: .utf8)
         }
         func require(_ condition: Bool, _ message: String) {
             guard condition else { print("FAIL: \(message)"); exit(1) }
@@ -38,12 +39,13 @@ enum InstallerChecks {
             print("Checking \(name)")
             let directory = root.appendingPathComponent(name)
             try fm.createDirectory(at: directory, withIntermediateDirectories: true)
-            let source = directory.appendingPathComponent("source/Codex Island.app")
+            let source = directory.appendingPathComponent("source/x-island.app")
             let destination = directory.appendingPathComponent(AppInstaller.appName)
             try fixture(source, marker: "new")
             if existing { try fixture(destination, marker: "old") }
             var installer = AppInstaller()
             installer.validate = { _ = try AppInstaller.bundleExecutable($0) }
+            installer.checkResources = { _ in }
             try test(source, destination, &installer)
             passed += 1
         }
@@ -74,6 +76,43 @@ enum InstallerChecks {
             try installer.install(from: source, to: destination)
             require(marker(destination) == "new", "fresh installation")
             require(marker(source) == "new", "source is untouched")
+        }
+        try scenario("rename-previous-app", existing: false) { source, destination, installer in
+            let previous = destination.deletingLastPathComponent().appendingPathComponent(AppInstaller.previousAppName)
+            try fixture(previous, marker: "previous", executableName: AppInstaller.previousExecutableName)
+            var stopped = false
+            installer.stopApplication = { url in
+                require(url.standardizedFileURL.path == previous.standardizedFileURL.path, "stop the app at its original path")
+                require(marker(previous, executableName: AppInstaller.previousExecutableName) == "previous",
+                        "previous app is available until the replacement has been validated")
+                stopped = true
+            }
+            try installer.install(from: source, to: destination)
+            require(stopped && marker(destination) == "new", "install under the new name")
+            require(!fm.fileExists(atPath: previous.path), "remove the previous application path after upgrading")
+            require(marker(source) == "new", "renaming the installation preserves the payload")
+        }
+        try scenario("rollback-previous-name", existing: false) { source, destination, installer in
+            let previous = destination.deletingLastPathComponent().appendingPathComponent(AppInstaller.previousAppName)
+            try fixture(previous, marker: "previous", executableName: AppInstaller.previousExecutableName)
+            installer.rename = { from, to, flags in
+                if flags == UInt32(RENAME_EXCL) && to.standardizedFileURL.path == destination.standardizedFileURL.path {
+                    throw injected
+                }
+                try AppInstaller.renameItem(from, to, flags)
+            }
+            expectFailure { try installer.install(from: source, to: destination) }
+            require(marker(previous, executableName: AppInstaller.previousExecutableName) == "previous",
+                    "a failed move restores the previous app at its original path")
+            require(!fm.fileExists(atPath: destination.path), "a failed move leaves no duplicate app")
+        }
+        try scenario("unrelated-previous-name", existing: false) { source, destination, installer in
+            let previous = destination.deletingLastPathComponent().appendingPathComponent(AppInstaller.previousAppName)
+            try fixture(previous, marker: "unrelated", id: "example.other", executableName: AppInstaller.previousExecutableName)
+            try installer.install(from: source, to: destination)
+            require(marker(destination) == "new", "a different bundle does not block installation")
+            require(marker(previous, executableName: AppInstaller.previousExecutableName) == "unrelated",
+                    "a different bundle at the legacy name is preserved")
         }
         try scenario("update") { source, destination, installer in
             var stopped = false
@@ -114,7 +153,7 @@ enum InstallerChecks {
         try scenario("identical-bytes-invalid-permissions") { source, destination, installer in
             try fm.removeItem(at: destination)
             try fm.copyItem(at: source, to: destination)
-            let executable = destination.appendingPathComponent("Contents/MacOS/Codex Island")
+            let executable = destination.appendingPathComponent("Contents/MacOS/x-island")
             try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: executable.path)
             require(try installer.install(from: source, to: destination) == .installed, "invalid installed app is repaired despite identical bytes")
             require(fm.isExecutableFile(atPath: executable.path), "executable permissions restored")
@@ -134,7 +173,7 @@ enum InstallerChecks {
             require(marker(destination) == "other", "no-op check detects a changed target")
         }
         try scenario("repair-missing-executable") { source, destination, installer in
-            try fm.removeItem(at: destination.appendingPathComponent("Contents/MacOS/Codex Island"))
+            try fm.removeItem(at: destination.appendingPathComponent("Contents/MacOS/x-island"))
             try installer.install(from: source, to: destination)
             require(marker(destination) == "new", "repairs an incomplete previous installation")
         }
@@ -149,6 +188,30 @@ enum InstallerChecks {
             installer.stopApplication = { _ in fatalError("Invalid staged payload must not stop the app") }
             expectFailure { try installer.install(from: source, to: destination) }
             require(marker(destination) == "old", "invalid copy preserves old app")
+        }
+        try scenario("resource-check-failure") { source, destination, installer in
+            var checked = false
+            installer.checkResources = { candidate in
+                require(candidate != source && candidate != destination,
+                        "the resource check runs on the staged payload")
+                require(marker(candidate) == "new", "the validated candidate contains the new app")
+                checked = true
+                throw injected
+            }
+            installer.stopApplication = { _ in fatalError("A failed resource check must not stop the app") }
+            expectFailure { try installer.install(from: source, to: destination) }
+            require(checked, "the resource check is part of installation")
+            require(marker(destination) == "old", "a failed resource check preserves the running version")
+        }
+        try scenario("payload-fingerprint") { source, _, _ in
+            let executable = try AppInstaller.bundleExecutable(source)
+            try Data("abc".utf8).write(to: executable)
+            let fingerprint = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+            try AppInstaller.verifyPayloadSHA256(executable, expected: fingerprint)
+            expectFailure { try AppInstaller.verifyPayloadSHA256(executable, expected: nil) }
+            expectFailure {
+                try AppInstaller.verifyPayloadSHA256(executable, expected: String(repeating: "0", count: 64))
+            }
         }
         try scenario("cannot-quit") { source, destination, installer in
             installer.stopApplication = { _ in throw injected }
@@ -272,11 +335,11 @@ enum InstallerChecks {
         handoffScenario("launch-failure", error: injected)
         handoffScenario("launch-callback-missing", omitCallback: true)
         print("Checking launch-result-validation")
-        let installedURL = root.appendingPathComponent("installed/Codex Island.app")
-        let wrongURL = root.appendingPathComponent("old/Codex Island.app")
+        let installedURL = root.appendingPathComponent("installed/x-island.app")
+        let wrongURL = root.appendingPathComponent("old/x-island.app")
         require(InstalledApplication.openingError(destination: installedURL, applicationURL: installedURL,
                 isTerminated: false, underlyingError: nil) == nil, "the installed running application is accepted")
-        let equivalentURL = installedURL.deletingLastPathComponent().appendingPathComponent("unused/../Codex Island.app")
+        let equivalentURL = installedURL.deletingLastPathComponent().appendingPathComponent("unused/../x-island.app")
         require(InstalledApplication.openingError(destination: installedURL, applicationURL: equivalentURL,
                 isTerminated: false, underlyingError: nil) == nil, "equivalent normalized paths are accepted")
         for (path, terminated) in [(wrongURL as URL?, false), (nil, false), (installedURL as URL?, true)] {
@@ -293,9 +356,9 @@ enum InstallerChecks {
                  isTerminated: false, underlyingError: injected) as? InstallationError)?.message == injected.message,
                 "the original launch error is preserved")
         passed += 1
-        let imageMount = URL(fileURLWithPath: "/Volumes/Codex Island 2")
-        let installerURL = imageMount.appendingPathComponent("Install Codex Island.app")
-        let destination = URL(fileURLWithPath: "/Applications/Codex Island.app")
+        let imageMount = URL(fileURLWithPath: "/Volumes/x-island 2")
+        let installerURL = imageMount.appendingPathComponent("Install x-island.app")
+        let destination = URL(fileURLWithPath: "/Applications/x-island.app")
         let uuid = UUID().uuidString
         let imageInfo: [String: Any] = ["BusProtocol": "Disk Image", "Ejectable": true,
                                       "MountPoint": imageMount.path, "VolumeUUID": uuid]
@@ -309,11 +372,11 @@ enum InstallerChecks {
                 "ejection identifies the source image even when its mount name has a suffix")
         passed += 1
         print("Checking eject-unrelated-volumes")
-        require(try ejectTarget(imageInfo, source: URL(fileURLWithPath: "/Volumes/Codex Island/Install Codex Island.app")) == nil,
+        require(try ejectTarget(imageInfo, source: URL(fileURLWithPath: "/Volumes/x-island/Install x-island.app")) == nil,
                 "another similarly named image is never ejected")
-        require(try ejectTarget(imageInfo, installed: imageMount.appendingPathComponent("Codex Island.app")) == nil,
+        require(try ejectTarget(imageInfo, installed: imageMount.appendingPathComponent("x-island.app")) == nil,
                 "the installed application's volume is never ejected")
-        require(try ejectTarget(imageInfo, source: URL(fileURLWithPath: "/Users/test/Downloads/Install Codex Island.app")) == nil,
+        require(try ejectTarget(imageInfo, source: URL(fileURLWithPath: "/example/Downloads/Install x-island.app")) == nil,
                 "a locally copied installer does not eject an unrelated mounted image")
         passed += 1
         print("Checking eject-physical-and-system-volumes")

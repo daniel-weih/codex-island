@@ -11,7 +11,7 @@ notes="$RUNNER_TEMP/release-notes.md"
 git for-each-ref --format='%(contents:subject)%0a%0a%(contents:body)' "refs/tags/$RELEASE_TAG" > "$notes"
 python3 - "$notes" <<'PY'
 import hashlib, pathlib, sys
-asset = pathlib.Path('dist/Codex-Island.dmg')
+asset = pathlib.Path('dist/x-island.dmg')
 digest = hashlib.sha256(asset.read_bytes()).hexdigest()
 with open(sys.argv[1], 'a', encoding='utf-8') as stream:
     stream.write(f'\nSHA-256: `{digest}`\n')
@@ -38,10 +38,10 @@ if [[ "$state" == published ]]; then
 fi
 if [[ "$state" == draft ]]; then
     gh api --method PATCH "repos/$GH_REPO/releases/$release_id" \
-        -f name="Codex Island $RELEASE_TAG" -F body=@"$notes" > "$RUNNER_TEMP/release.json"
+        -f name="x-island $RELEASE_TAG" -F body=@"$notes" > "$RUNNER_TEMP/release.json"
 else
     gh api --method POST "repos/$GH_REPO/releases" \
-        -f tag_name="$RELEASE_TAG" -f name="Codex Island $RELEASE_TAG" \
+        -f tag_name="$RELEASE_TAG" -f name="x-island $RELEASE_TAG" \
         -F body=@"$notes" -F draft=true -F prerelease=false > "$RUNNER_TEMP/release.json"
     release_id="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["id"])' "$RUNNER_TEMP/release.json")"
 fi
@@ -51,7 +51,7 @@ import json, os, pathlib, sys
 release = json.loads(pathlib.Path(sys.argv[1]).read_text())
 assert release['tag_name'] == os.environ['RELEASE_TAG'] and release['draft']
 for asset in release['assets']:
-    if asset['name'] == 'Codex-Island.dmg':
+    if asset['name'] in {'x-island.dmg', 'Codex-Island.dmg'}:
         assert isinstance(asset['id'], int)
         print(asset['id'])
 PY
@@ -60,13 +60,13 @@ while read -r asset_id; do
 done < "$RUNNER_TEMP/replace-assets"
 
 gh api --method POST \
-    "https://uploads.github.com/repos/$GH_REPO/releases/$release_id/assets?name=Codex-Island.dmg" \
-    -H 'Content-Type: application/octet-stream' --input dist/Codex-Island.dmg > "$RUNNER_TEMP/upload.json"
+    "https://uploads.github.com/repos/$GH_REPO/releases/$release_id/assets?name=x-island.dmg" \
+    -H 'Content-Type: application/octet-stream' --input dist/x-island.dmg > "$RUNNER_TEMP/upload.json"
 gh api "repos/$GH_REPO/releases/$release_id" > "$RUNNER_TEMP/release.json"
 python3 - "$RUNNER_TEMP/release.json" <<'PY'
 import hashlib, json, os, pathlib, sys
 release = json.loads(pathlib.Path(sys.argv[1]).read_text())
-asset = pathlib.Path('dist/Codex-Island.dmg')
+asset = pathlib.Path('dist/x-island.dmg')
 assert release['tag_name'] == os.environ['RELEASE_TAG'] and release['draft']
 matches = [item for item in release['assets'] if item['name'] == asset.name]
 assert len(matches) == 1 and matches[0]['state'] == 'uploaded'

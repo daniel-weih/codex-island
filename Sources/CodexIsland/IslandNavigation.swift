@@ -9,10 +9,38 @@ enum IslandPage: String, Equatable {
 
 @MainActor
 final class IslandNavigation: ObservableObject {
-    @Published private(set) var page: IslandPage
-    private var returnPage: IslandPage = .dashboard
+    private static let activityChartKey = "codexIsland.activityChartExpanded"
+    private static let agyActivityChartKey = "codexIsland.agyActivityChartExpanded"
 
-    init(page: IslandPage = .dashboard) { self.page = page }
+    @Published private(set) var page: IslandPage
+    @Published private(set) var isActivityChartExpanded: Bool
+    private var returnPage: IslandPage = .dashboard
+    private let defaults: UserDefaults?
+
+    init(
+        page: IslandPage = .dashboard,
+        activityChartExpanded: Bool? = nil,
+        defaults: UserDefaults? = .standard
+    ) {
+        self.page = page
+        self.defaults = defaults
+        if let activityChartExpanded {
+            isActivityChartExpanded = activityChartExpanded
+        } else {
+            let codexChartWasOpen = defaults?.bool(forKey: Self.activityChartKey) == true
+            let agyChartWasOpen = defaults?.bool(forKey: Self.agyActivityChartKey) == true
+            isActivityChartExpanded = codexChartWasOpen || agyChartWasOpen
+            if defaults?.object(forKey: Self.agyActivityChartKey) != nil {
+                defaults?.set(isActivityChartExpanded, forKey: Self.activityChartKey)
+                defaults?.removeObject(forKey: Self.agyActivityChartKey)
+            }
+        }
+    }
+
+    func toggleActivityChart() {
+        isActivityChartExpanded.toggle()
+        defaults?.set(isActivityChartExpanded, forKey: Self.activityChartKey)
+    }
 
     func navigate(to page: IslandPage) {
         if page.isModelInformationPage && !self.page.isModelInformationPage {

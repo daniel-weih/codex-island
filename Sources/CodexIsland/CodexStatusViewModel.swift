@@ -8,7 +8,7 @@ final class CodexStatusViewModel: ObservableObject {
     @Published var isExpanded = false
 
     private let client: CodexAppServerClient
-    private var pollTimer: Timer?
+    private var pollTask: Task<Void, Never>?
     private var activityTask: Task<Void, Never>?
     private var refreshTask: Task<Void, Never>?
     private var refreshGeneration: UInt64 = 0
@@ -16,6 +16,7 @@ final class CodexStatusViewModel: ObservableObject {
     private var accountGeneration: UInt64 = 0
     private var accountIdentity: Data?
     private var refreshPending = false
+    private var lastRefreshAttemptAt: Date?
     private var nextUsageRefreshAt: Date?
     private var nextProfileRefreshAt: Date?
     private var nextDailyThreadDiscoveryAt: Date?
@@ -62,9 +63,17 @@ final class CodexStatusViewModel: ObservableObject {
         isStopped = false
         snapshot.connection = .connecting
         refresh()
-        pollTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                self?.refresh()
+        pollTask = Task { [weak self] in
+            while !Task.isCancelled {
+                // Start the wait after the refresh so its usage cache has time to expire.
+                await self?.refreshTask?.value
+                do {
+                    try await Task.sleep(for: .seconds(300))
+                } catch {
+                    return
+                }
+                guard let self, !Task.isCancelled else { return }
+                self.refreshIfStale()
             }
         }
         activityTask = Task { [weak self] in
@@ -84,8 +93,8 @@ final class CodexStatusViewModel: ObservableObject {
 
     func stop() {
         isStopped = true
-        pollTimer?.invalidate()
-        pollTimer = nil
+        pollTask?.cancel()
+        pollTask = nil
         activityTask?.cancel()
         activityTask = nil
         refreshTask?.cancel()
@@ -100,14 +109,10 @@ final class CodexStatusViewModel: ObservableObject {
         client.stop()
     }
 
-    func refreshIfStale(maxAge: TimeInterval = 12) {
-        guard let lastUpdated = snapshot.lastUpdated else {
-            refresh()
-            return
-        }
-        if Date().timeIntervalSince(lastUpdated) > maxAge {
-            refresh()
-        }
+    func refreshIfStale(now: Date = .now) {
+        guard !isRefreshing else { return }
+        if let lastRefreshAttemptAt, now.timeIntervalSince(lastRefreshAttemptAt) < 60 { return }
+        refresh()
     }
 
     func refresh() {
@@ -126,6 +131,7 @@ final class CodexStatusViewModel: ObservableObject {
                 refreshPending = false
                 await performRefresh()
                 guard !Task.isCancelled, generation == refreshGeneration else { return }
+                lastRefreshAttemptAt = Date()
             } while refreshPending
             isRefreshing = false
             refreshTask = nil
@@ -279,7 +285,6 @@ final class CodexStatusViewModel: ObservableObject {
         updated.todayThreadTokens = snapshot.todayThreadTokens
         updated.hourlyThreadTokens = snapshot.hourlyThreadTokens
         updated.dailyThreadTokens = snapshot.dailyThreadTokens
-        updated.chartCreditTotals = snapshot.chartCreditTotals
         updated.hasRunningSession = snapshot.hasRunningSession
             || updated.recentThreads.contains { $0.executionState == .running }
         if case .disconnected = snapshot.connection {
@@ -303,7 +308,6 @@ final class CodexStatusViewModel: ObservableObject {
         snapshot.todayThreadTokens = nil
         snapshot.hourlyThreadTokens = []
         snapshot.dailyThreadTokens = []
-        snapshot.chartCreditTotals = [:]
         tokenConsumptionHighWater = nil
         tokenConsumptionDayStart = nil
         localActivityRolloutPaths = []
@@ -357,7 +361,7 @@ final class CodexStatusViewModel: ObservableObject {
         do {
             listedThreads = try await requestRecentThreads(timeout: 3)
         } catch {
-            // The 60-second full refresh owns connection and warning state. A
+            // The full refresh owns connection and warning state. A
             // transient fast-poll failure should not make the island flicker.
             return
         }
@@ -481,9 +485,6 @@ final class CodexStatusViewModel: ObservableObject {
         let discoveredPaths = localActivityRolloutPaths
         let recentPaths = snapshot.recentThreads.compactMap(\.rolloutPath)
         let tokenPaths = Array(Set(discoveredPaths + recentPaths))
-        let usesChatGPTCredits = snapshot.account.authType?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased() == "chatgpt"
         let recentHasRunningSession = snapshot.recentThreads.contains {
             $0.executionState == .running
         }
@@ -491,7 +492,6 @@ final class CodexStatusViewModel: ObservableObject {
             let usage = try? CodexDailyTokenUsageReader.readRecentHours(
                 from: tokenPaths,
                 now: now,
-                usesChatGPTCredits: usesChatGPTCredits,
                 priorityRolloutPaths: recentPaths
             )
             let freshPaths: [String]
@@ -524,7 +524,6 @@ final class CodexStatusViewModel: ObservableObject {
             if usage.dailyBuckets != snapshot.dailyThreadTokens {
                 snapshot.dailyThreadTokens = usage.dailyBuckets
             }
-            snapshot.chartCreditTotals = usage.chartCreditTotals
             if CodexDisplayPolicy.shouldAnimateTokenConsumption(
                 previous: tokenConsumptionHighWater,
                 current: total
@@ -575,15 +574,10 @@ final class CodexStatusViewModel: ObservableObject {
             for thread in threads {
                 guard let rolloutPath = thread.rolloutPath else { continue }
                 group.addTask(priority: .utility) {
-                    var snapshot = try? CodexThreadActivityReader.readLatest(
+                    let snapshot = try? CodexThreadActivityReader.readLatest(
                         from: rolloutPath,
                         threadID: thread.id
                     )
-                    if let usage = snapshot?.tokenUsage {
-                        snapshot?.tokenUsage?.creditEstimate = try? CodexThreadCreditUsageReader.estimate(
-                            from: rolloutPath, matching: usage, threadID: thread.id
-                        )
-                    }
                     return (thread.id, snapshot)
                 }
             }

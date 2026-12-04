@@ -1,0 +1,16 @@
+{
+  "codex-island-activity": {
+    "PreInvocation": [
+      {
+        "command": "if [ -x '/Applications/x-island.app/Contents/MacOS/x-island' ]; then exec '/Applications/x-island.app/Contents/MacOS/x-island' --agy-activity-hook; else printf '{}\\n'; fi",
+        "timeout": 2
+      }
+    ],
+    "Stop": [
+      {
+        "command": "if [ -x '/Applications/x-island.app/Contents/MacOS/x-island' ]; then exec '/Applications/x-island.app/Contents/MacOS/x-island' --agy-activity-hook; else printf '{}\\n'; fi",
+        "timeout": 2
+      }
+    ]
+  }
+}

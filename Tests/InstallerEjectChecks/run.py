@@ -35,10 +35,10 @@ shutil.rmtree(stage, ignore_errors=True)
 image.unlink(missing_ok=True)
 shutil.rmtree(root / "installed", ignore_errors=True)
 probe = root / "InstallerEjectChecks"
-installer = stage / "Install Codex Island.app"
+installer = stage / "Install x-island.app"
 for app, executable, identifier in [
-    (installer, "Install Codex Island", "com.codexisland.installer"),
-    (stage / "Codex Island.app", "Codex Island", "com.codexisland.app"),
+    (installer, "Install x-island", "com.codexisland.installer"),
+    (stage / "x-island.app", "x-island", "com.codexisland.app"),
 ]:
     macos = app / "Contents/MacOS"
     macos.mkdir(parents=True)
@@ -52,7 +52,7 @@ for app, executable, identifier in [
     (macos / executable).chmod(0o755)
 
 run(["/usr/bin/hdiutil", "create", "-quiet", "-srcfolder", stage, "-format", "UDZO", image])
-destination = root / "installed/Codex Island.app"
+destination = root / "installed/x-island.app"
 destination.parent.mkdir()
 
 for index, mode in enumerate(["install", "repeat", "launch-failure", "wrong-identity", "install-failure"]):
@@ -65,12 +65,12 @@ for index, mode in enumerate(["install", "repeat", "launch-failure", "wrong-iden
     try:
         run(["/usr/bin/hdiutil", "attach", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", mount, image])
         mounted = True
-        payload = mount / "Codex Island.app"
+        payload = mount / "x-island.app"
         ready = root / (mode + ".ready")
         release = root / (mode + ".release")
         ready.unlink(missing_ok=True)
         release.unlink(missing_ok=True)
-        executable = mount / "Install Codex Island.app/Contents/MacOS/Install Codex Island"
+        executable = mount / "Install x-island.app/Contents/MacOS/Install x-island"
         child = subprocess.Popen([str(executable), str(destination), mode, str(ready), str(release)],
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd="/")
         wait_until(lambda: ready.exists() or child.poll() is not None, 15)

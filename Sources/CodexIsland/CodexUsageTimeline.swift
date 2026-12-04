@@ -10,19 +10,11 @@ enum CodexUsageTimeline {
         return calendar
     }
 
-    static func dailyCreditTotals(
-        from hourly: [Date: CodexChartCreditTotal],
-        calendar inputCalendar: Calendar = .autoupdatingCurrent
-    ) -> [String: CodexChartCreditTotal] {
-        let calendar = Self.calendar(timeZone: inputCalendar.timeZone)
-        var totals: [String: CodexChartCreditTotal] = [:]
-        for (hour, value) in hourly {
-            let components = calendar.dateComponents([.year, .month, .day], from: hour)
-            let key = String(format: "%04d-%02d-%02d", components.year ?? 0,
-                             components.month ?? 0, components.day ?? 0)
-            totals[key, default: CodexChartCreditTotal()].merge(value)
+    static func lastHoursIncludingCurrent(count: Int, now: Date, calendar: Calendar) -> [Date] {
+        guard count > 0, let current = calendar.dateInterval(of: .hour, for: now)?.start else { return [] }
+        return (0..<count).reversed().compactMap {
+            calendar.date(byAdding: .hour, value: -$0, to: current)
         }
-        return totals
     }
 
     static func lastDaysIncludingToday(

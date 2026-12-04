@@ -6,7 +6,7 @@ enum CodexRolloutLineReader {
     private static let chunkSize = 64 * 1024
 
     enum RecordKind: Hashable {
-        case sessionMeta, turnContext, threadSettings, tokenCount, interAgentCommunication, other
+        case sessionMeta, turnContext, threadSettings, tokenCount, interAgentCommunication, agyModelResponse, other
     }
 
     /// Usage counters and activity boundaries are committed only by a newline.
@@ -121,6 +121,7 @@ enum CodexRolloutLineReader {
             case "session_meta": return .sessionMeta
             case "turn_context": return .turnContext
             case "inter_agent_communication_metadata": return .interAgentCommunication
+            case "PLANNER_RESPONSE": return .agyModelResponse
             case "event_msg":
                 guard let payloadType else { return nil }
                 switch payloadType {

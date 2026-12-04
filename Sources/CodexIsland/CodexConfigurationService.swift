@@ -3,17 +3,16 @@ import Combine
 
 @MainActor
 final class CodexConfigurationService: ObservableObject {
-    @Published private(set) var configuration: CodexCreditConfiguration?
+    @Published private(set) var configuration: CodexModelConfiguration?
     @Published private(set) var isRefreshing = false
     @Published private(set) var error: String?
     enum AAUpdateIssue { case retained, incomplete }
     @Published private(set) var aaOnlyIssue: AAUpdateIssue?
-    var onUpdate: (() -> Void)?
     let fileURL: URL
     private let persistenceEnabled: Bool
-    private let fetchPricing: () async throws -> String
-    private let listModels: () async throws -> [CodexCreditConfiguration.CatalogModel]
-    private let fetchAA: ([CodexCreditConfiguration.CatalogModel]) async throws -> CodexArtificialAnalysis.Snapshot
+    private let fetchPricing: () async throws -> CodexConfigurationRefresh.PricingPages
+    private let listModels: () async throws -> [CodexModelConfiguration.CatalogModel]
+    private let fetchAA: ([CodexModelConfiguration.CatalogModel]) async throws -> CodexArtificialAnalysis.Snapshot
     private let clock: () -> Date
     private var task: Task<Void, Never>?
     private var timer: Timer?
@@ -36,10 +35,10 @@ final class CodexConfigurationService: ObservableObject {
     var nextUpdate: Date? { intervalStart?.addingTimeInterval(Double(intervalDays) * 86400) }
 
     init(persistenceEnabled: Bool = true, fileURL: URL = CodexConfigurationService.defaultFileURL,
-         initialConfiguration: CodexCreditConfiguration? = CodexCreditConfiguration.bundled,
-         fetchPricing: @escaping () async throws -> String = CodexConfigurationRefresh.fetchPricing,
-         listModels: @escaping () async throws -> [CodexCreditConfiguration.CatalogModel] = CodexConfigurationRefresh.listModels,
-         fetchAA: @escaping ([CodexCreditConfiguration.CatalogModel]) async throws -> CodexArtificialAnalysis.Snapshot = { try await CodexArtificialAnalysis.fetchScores($0) },
+         initialConfiguration: CodexModelConfiguration? = CodexModelConfiguration.bundled,
+         fetchPricing: @escaping () async throws -> CodexConfigurationRefresh.PricingPages = CodexConfigurationRefresh.fetchPricing,
+         listModels: @escaping () async throws -> [CodexModelConfiguration.CatalogModel] = CodexConfigurationRefresh.listModels,
+         fetchAA: @escaping ([CodexModelConfiguration.CatalogModel]) async throws -> CodexArtificialAnalysis.Snapshot = { try await CodexArtificialAnalysis.fetchScores($0) },
          readModelCache: () -> Data? = CodexConfigurationRefresh.readModelCache,
          clock: @escaping () -> Date = Date.init) {
         self.persistenceEnabled = persistenceEnabled
@@ -53,29 +52,31 @@ final class CodexConfigurationService: ObservableObject {
             var loadedConfiguration = false
             if FileManager.default.fileExists(atPath: fileURL.path) {
                 do {
-                    configuration = try CodexCreditConfiguration.decode(Data(contentsOf: fileURL))
+                    let data = try Data(contentsOf: fileURL)
+                    configuration = try CodexModelConfiguration.decode(data)
+                    let saved = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+                    needsScopeMigration = (saved?["unit"] as? String) != configuration?.unit || [
+                        "subscriptionEstimates", "subscriptionMultipliers",
+                        "fastPolicies", "ultrafastPolicies", "fastSpeeds", "speedUpdatedAt"
+                    ]
+                        .contains { saved?[$0] != nil }
                     loadedConfiguration = true
                 }
                 catch { self.error = "本地配置无效，使用内置配置 / Invalid local configuration; using bundled defaults" }
             }
             if let original = configuration {
-                var scoped = original.migratingSubscriptionEstimates()
-                    .addingMissingBundledPricing().retainingCodexModels()
+                var scoped = original.addingMissingBundledPricing().retainingCodexModels()
                 if loadedConfiguration, let catalog = scoped.catalog, let updatedAt = scoped.catalogUpdatedAt {
                     let reconciled = CodexConfigurationRefresh.reconcileCatalog(catalog, cacheData: readModelCache(),
                                                                                 newerThan: updatedAt, now: clock())
                     if !reconciled.isEmpty { scoped.catalog = reconciled }
                 }
                 needsScopeMigration = loadedConfiguration && (
-                    scoped.catalog != original.catalog
+                    needsScopeMigration
+                    || scoped.catalog != original.catalog
                     || scoped.models != original.models
-                    || scoped.fastPolicies != original.fastPolicies
-                    || scoped.ultrafastPolicies != original.ultrafastPolicies
-                    || scoped.knownCodexModelIDs != original.knownCodexModelIDs
-                    || scoped.subscriptionMultipliers != original.subscriptionMultipliers
-                    || scoped.subscriptionEstimates?.count != original.subscriptionEstimates?.count)
+                    || scoped.knownCodexModelIDs != original.knownCodexModelIDs)
                 configuration = scoped
-                CodexCreditConfiguration.activate(scoped)
             }
         }
     }
@@ -117,25 +118,6 @@ final class CodexConfigurationService: ObservableObject {
         }
     }
 
-    enum EditError: Error {
-        case invalidPlusCredits, unavailable
-    }
-
-    /// The same atomic save updates both the configuration page and dashboard estimates.
-    func setPlusCredits(_ credits: Double) throws {
-        guard credits.isFinite, credits > 0 else { throw EditError.invalidPlusCredits }
-        guard var updated = configuration?.migratingSubscriptionEstimates() else { throw EditError.unavailable }
-        guard (updated.subscriptionMultipliers ?? [:]).values.allSatisfy({
-            let allowance = credits * $0
-            return allowance.isFinite && allowance > 0
-        }) else { throw EditError.invalidPlusCredits }
-        let basis = updated.subscriptionEstimates?["plus"]?.basis
-            ?? "User-configurable project estimate; not an official account balance."
-        if updated.subscriptionEstimates == nil { updated.subscriptionEstimates = [:] }
-        updated.subscriptionEstimates?["plus"] = .init(credits: credits, basis: basis)
-        try save(updated)
-    }
-
     func checkIfDue() {
         guard !isRefreshing, nextUpdate.map({ $0 <= clock() }) ?? true else { return }
         updateNow()
@@ -150,14 +132,14 @@ final class CodexConfigurationService: ObservableObject {
             // A due attempt consumes this interval even if the app quits during I/O.
             pendingIntervalStart = startedAt
             if let configuration {
-                do { try save(configuration, scheduleOnly: true) } catch { self.error = error.localizedDescription }
+                do { try save(configuration) } catch { self.error = error.localizedDescription }
             }
         }
         task = Task { [weak self] in
             guard let self else { return }
             var failures: [String] = []
-            var pricing: String?
-            var models: [CodexCreditConfiguration.CatalogModel]?
+            var pricing: CodexConfigurationRefresh.PricingPages?
+            var models: [CodexModelConfiguration.CatalogModel]?
             var aa: CodexArtificialAnalysis.Snapshot?
             var aaFailure: String?
             // Independent failures must not prevent the other source from refreshing.
@@ -179,7 +161,7 @@ final class CodexConfigurationService: ObservableObject {
                     var candidate = updated.retainingCodexModels()
                     candidate.catalog = models
                     candidate.catalogUpdatedAt = clock()
-                    do { updated = try CodexCreditConfiguration.decode(JSONEncoder().encode(candidate)) }
+                    do { updated = try CodexModelConfiguration.decode(JSONEncoder().encode(candidate)) }
                     catch { failures.append(CodexConfigurationRefresh.RefreshError.invalidCatalog.localizedDescription) }
                 }
                 if let pricing {
@@ -207,22 +189,19 @@ final class CodexConfigurationService: ObservableObject {
             task = nil
         }
     }
-    private func save(_ proposed: CodexCreditConfiguration, startingIntervalAt newStart: Date? = nil,
-                      scheduleOnly: Bool = false) throws {
+    private func save(_ proposed: CodexModelConfiguration, startingIntervalAt newStart: Date? = nil) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        var scoped = proposed.migratingSubscriptionEstimates().retainingCodexModels()
+        var scoped = proposed.retainingCodexModels()
         scoped.refreshIntervalStartedAt = newStart ?? intervalStart
         let data = try encoder.encode(scoped)
-        let valid = try CodexCreditConfiguration.decode(data)
+        let valid = try CodexModelConfiguration.decode(data)
         if persistenceEnabled {
             try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: fileURL, options: .atomic)
-            if !scheduleOnly { CodexCreditConfiguration.activate(valid) }
         }
         pendingIntervalStart = nil
         needsScopeMigration = false
         configuration = valid
-        if !scheduleOnly { onUpdate?() }
     }
 }

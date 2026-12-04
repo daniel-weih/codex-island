@@ -18,7 +18,7 @@ enum CodexPreviewRenderer {
             try? Data(contentsOf: URL(fileURLWithPath: path))
         }
 
-        var snapshot = CodexSnapshot(
+        let snapshot = CodexSnapshot(
             connection: .connected,
             account: AccountSummary(authType: "chatgpt", planType: "pro", requiresOpenAIAuth: true),
             rateLimit: RateLimitBucket(
@@ -172,94 +172,98 @@ enum CodexPreviewRenderer {
             warning: nil
         )
 
-        for index in snapshot.recentThreads.indices {
-            let thread = snapshot.recentThreads[index]
-            if let usage = thread.tokenUsage,
-               let credits = CodexCreditRateCard.credits(
-                model: thread.model, serviceTier: thread.serviceTier,
-                inputTokens: usage.inputTokens, cachedInputTokens: usage.cachedInputTokens,
-                outputTokens: usage.outputTokens
-               ) {
-                snapshot.recentThreads[index].tokenUsage?.creditEstimate = CodexThreadCreditEstimate(credits: credits)
-            }
+        let agySession = AgyActivity.Session(id: "preview-agy", conversationID: nil, model: "gemini-4-neon-medium")
+        let agyDays = CodexUsageTimeline.lastDaysIncludingToday(
+            from: snapshot.usage.dailyUsageBuckets, todayTokens: snapshot.todayThreadTokens
+        ).enumerated().map { index, day in
+            AgyUsageInterval(start: day.startDate, counts: .init(input: day.tokens / 5, cacheRead: Int64(index % 5) * 100_000))
         }
+        let agyLocalUsage = AgyLocalUsage(
+            today: agyDays.last.map {
+                .init(start: CodexUsageTimeline.calendar().startOfDay(for: .now), counts: $0.counts)
+            },
+            history: AgyUsageHistory(
+                daily: agyDays,
+                hourly: snapshot.hourlyThreadTokens.map { hour in
+                    .init(start: hour.hourStart, counts: .init(input: hour.tokens / 5))
+                }
+            ),
+            sessions: [agySession.id: .init(title: "Prepare release notes", model: agySession.model,
+                                           counts: .init(input: 260_000, output: 58_000, cacheRead: 820_000),
+                                           updatedAt: Date().addingTimeInterval(-60),
+                                           contextWindow: .init(used: 495_000, capacity: 512_000))]
+        )
 
-        let compactURL = directory.appendingPathComponent("codex-island-compact.png")
+        let compactURL = directory.appendingPathComponent("x-island-compact.png")
         let compactConsumingURL = directory.appendingPathComponent(
-            "codex-island-compact-token-consuming.png"
+            "x-island-compact-token-consuming.png"
         )
         let compactBoundaryURL = directory.appendingPathComponent(
-            "codex-island-compact-token-boundary.png"
+            "x-island-compact-token-boundary.png"
         )
         let compactConsuming1xURL = directory.appendingPathComponent(
-            "codex-island-compact-token-consuming-1x.png"
+            "x-island-compact-token-consuming-1x.png"
         )
-        let expandedURL = directory.appendingPathComponent("codex-island-expanded.png")
+        let expandedURL = directory.appendingPathComponent("x-island-expanded.png")
         let expandedHourlyURL = directory.appendingPathComponent(
-            "codex-island-expanded-hourly.png"
+            "x-island-expanded-hourly.png"
         )
         let expandedTsinghuaURL = directory.appendingPathComponent(
-            "codex-island-expanded-tsinghua.png"
+            "x-island-expanded-tsinghua.png"
         )
         let companyThemePreviews: [(theme: IslandColorTheme, url: URL)] = [
-            (.meituan, directory.appendingPathComponent("codex-island-expanded-meituan.png")),
-            (.bytedance, directory.appendingPathComponent("codex-island-expanded-bytedance.png")),
-            (.alibaba, directory.appendingPathComponent("codex-island-expanded-alibaba.png")),
-            (.tencent, directory.appendingPathComponent("codex-island-expanded-tencent.png"))
+            (.meituan, directory.appendingPathComponent("x-island-expanded-meituan.png")),
+            (.bytedance, directory.appendingPathComponent("x-island-expanded-bytedance.png")),
+            (.alibaba, directory.appendingPathComponent("x-island-expanded-alibaba.png")),
+            (.tencent, directory.appendingPathComponent("x-island-expanded-tencent.png"))
         ]
         let settingsURL = directory.appendingPathComponent(
-            "codex-island-expanded-settings.png"
+            "x-island-expanded-settings.png"
         )
         let expandedEnglishURL = directory.appendingPathComponent(
-            "codex-island-expanded-english.png"
+            "x-island-expanded-english.png"
         )
         let settingsEnglishURL = directory.appendingPathComponent(
-            "codex-island-expanded-settings-english.png"
+            "x-island-expanded-settings-english.png"
         )
         let settingsDisplayMenuURL = directory.appendingPathComponent(
-            "codex-island-expanded-settings-display-menu.png"
+            "x-island-expanded-settings-display-menu.png"
         )
         let settingsDisplayMenuEnglishURL = directory.appendingPathComponent(
-            "codex-island-expanded-settings-display-menu-english.png"
+            "x-island-expanded-settings-display-menu-english.png"
         )
         let resetHoverEnglishURL = directory.appendingPathComponent(
-            "codex-island-expanded-reset-hover-english.png"
+            "x-island-expanded-reset-hover-english.png"
         )
         let headerQuitHoverURL = directory.appendingPathComponent(
-            "codex-island-expanded-header-quit-hover.png"
+            "x-island-expanded-header-quit-hover.png"
         )
         let headerIslandSettingsHoverURL = directory.appendingPathComponent(
-            "codex-island-expanded-header-island-settings-hover.png"
+            "x-island-expanded-header-island-settings-hover.png"
         )
         let headerScreenshotHoverURL = directory.appendingPathComponent(
-            "codex-island-expanded-header-screenshot-hover.png"
+            "x-island-expanded-header-screenshot-hover.png"
         )
         let headerModelInformationHoverURL = directory.appendingPathComponent(
-            "codex-island-expanded-header-model-information-hover.png"
+            "x-island-expanded-header-model-information-hover.png"
         )
         let hoverTopURL = directory.appendingPathComponent(
-            "codex-island-expanded-token-hover-top.png"
+            "x-island-expanded-token-hover-top.png"
         )
         let hoverTopEnglishURL = directory.appendingPathComponent(
-            "codex-island-expanded-token-hover-top-english.png"
+            "x-island-expanded-token-hover-top-english.png"
         )
         let hoverBottomURL = directory.appendingPathComponent(
-            "codex-island-expanded-token-hover-bottom.png"
+            "x-island-expanded-token-hover-bottom.png"
         )
         let contextHoverURL = directory.appendingPathComponent(
-            "codex-island-expanded-context-hover.png"
+            "x-island-expanded-context-hover.png"
         )
         let contextHoverEnglishURL = directory.appendingPathComponent(
-            "codex-island-expanded-context-hover-english.png"
+            "x-island-expanded-context-hover-english.png"
         )
         let resetHoverURL = directory.appendingPathComponent(
-            "codex-island-expanded-reset-hover.png"
-        )
-        let chartLegendHoverURL = directory.appendingPathComponent(
-            "codex-island-expanded-chart-legend-hover.png"
-        )
-        let chartLegendHoverEnglishURL = directory.appendingPathComponent(
-            "codex-island-expanded-chart-legend-hover-english.png"
+            "x-island-expanded-reset-hover.png"
         )
         var outputURLs = [
             compactURL,
@@ -285,8 +289,6 @@ enum CodexPreviewRenderer {
             contextHoverURL,
             contextHoverEnglishURL,
             resetHoverURL,
-            chartLegendHoverURL,
-            chartLegendHoverEnglishURL
         ]
         outputURLs.append(contentsOf: companyThemePreviews.map(\.url))
         var englishSnapshot = snapshot
@@ -310,40 +312,9 @@ enum CodexPreviewRenderer {
             notchWidth: 185,
             topRegionHeight: 32
         )
-        for bucket in snapshot.dailyThreadTokens {
-            let formatter = DateFormatter()
-            formatter.dateFormat = "yyyy-MM-dd"
-            if let date = formatter.date(from: bucket.startDate) {
-                snapshot.chartCreditTotals[date] = CodexChartCreditTotal(
-                    tokens: Double(bucket.tokens), credits: Double(bucket.tokens) * 0.000068
-                )
-            }
-        }
-        if let todayTokens = snapshot.todayThreadTokens {
-            snapshot.chartCreditTotals[Calendar.autoupdatingCurrent.startOfDay(for: Date())] =
-                CodexChartCreditTotal(tokens: Double(todayTokens),
-                                      credits: Double(todayTokens) * 0.000068)
-        }
-        // Today's daily and hourly previews use separate synthetic timelines.
-        var hourlyCreditSnapshot = snapshot
-        hourlyCreditSnapshot.chartCreditTotals = Dictionary(uniqueKeysWithValues:
-            snapshot.hourlyThreadTokens.map { bucket in
-                (bucket.hourStart, CodexChartCreditTotal(
-                    tokens: Double(bucket.tokens), credits: Double(bucket.tokens) * 0.000068
-                ))
-            }
-        )
-        for hour in Array(snapshot.chartCreditTotals.keys) {
-            snapshot.chartCreditTotals[hour]?.standardCredits /= 1.5
-        }
-        for hour in Array(hourlyCreditSnapshot.chartCreditTotals.keys) {
-            hourlyCreditSnapshot.chartCreditTotals[hour]?.standardCredits /= 1.5
-        }
-        // Localized previews must use the same fully initialized chart data.
-        englishSnapshot.chartCreditTotals = snapshot.chartCreditTotals
         let expandedSize = CGSize(
             width: IslandLayout.expandedWidth,
-            height: IslandLayout.expandedBodyHeight + geometry.topRegionHeight
+            height: IslandLayout.expandedBodyHeight(for: .dashboard, isActivityChartExpanded: true) + geometry.topRegionHeight
         )
         try render(
             snapshot: snapshot,
@@ -395,14 +366,17 @@ enum CodexPreviewRenderer {
             snapshot: snapshot,
             displayGeometry: geometry,
             expanded: true,
+            previewAgyLocalUsage: agyLocalUsage,
+            previewAgySessions: [agySession],
             size: expandedSize,
             to: expandedURL
         )
         try render(
-            snapshot: hourlyCreditSnapshot,
+            snapshot: snapshot,
             displayGeometry: geometry,
             expanded: true,
             initialTokenChartRange: .hours48,
+            previewAgyLocalUsage: agyLocalUsage,
             size: expandedSize,
             to: expandedHourlyURL
         )
@@ -437,6 +411,8 @@ enum CodexPreviewRenderer {
             displayGeometry: geometry,
             expanded: true,
             previewLanguagePreference: .english,
+            previewAgyLocalUsage: agyLocalUsage,
+            previewAgySessions: [agySession],
             size: expandedSize,
             to: expandedEnglishURL
         )
@@ -474,7 +450,7 @@ enum CodexPreviewRenderer {
                     for menuPresented in [false, true] {
                         let suffix = "\(language.rawValue)-\(theme.rawValue)-\(enabled ? "on" : "off")"
                             + (menuPresented ? "-display-menu" : "")
-                        let url = directory.appendingPathComponent("codex-island-settings-theme-\(suffix).png")
+                        let url = directory.appendingPathComponent("x-island-settings-theme-\(suffix).png")
                         try render(
                             snapshot: language == .english ? englishSnapshot : snapshot,
                             displayGeometry: geometry,
@@ -589,24 +565,6 @@ enum CodexPreviewRenderer {
             size: expandedSize,
             to: resetHoverURL
         )
-        try render(
-            snapshot: snapshot,
-            displayGeometry: geometry,
-            expanded: true,
-            initialHoveredChartLegend: .actual,
-            previewLanguagePreference: .chinese,
-            size: expandedSize,
-            to: chartLegendHoverURL
-        )
-        try render(
-            snapshot: englishSnapshot,
-            displayGeometry: geometry,
-            expanded: true,
-            initialHoveredChartLegend: .actual,
-            previewLanguagePreference: .english,
-            size: expandedSize,
-            to: chartLegendHoverEnglishURL
-        )
 
         func renderMatrixPreview(
             named fileName: String,
@@ -621,11 +579,18 @@ enum CodexPreviewRenderer {
             initialResetSummaryHover: Bool = false,
             initialIslandSettingsPresented: Bool = false,
             previewLanguagePreference: IslandLanguagePreference? = nil,
-            previewColorTheme: IslandColorTheme = .ocean
+            previewColorTheme: IslandColorTheme = .ocean,
+            activityChartExpanded: Bool = true,
+            initialTokenChartRange: TokenChartRange = .days30,
+            previewAgyLocalUsage: AgyLocalUsage? = nil,
+            previewAgySessions: [AgyActivity.Session] = []
         ) throws {
             let url = directory.appendingPathComponent(fileName)
             let defaultHeight = expanded
-                ? IslandLayout.expandedBodyHeight
+                ? IslandLayout.expandedBodyHeight(
+                    for: initialIslandSettingsPresented ? .islandSettings : .dashboard,
+                    isActivityChartExpanded: activityChartExpanded
+                )
                     + IslandLayout.expandedHeaderHeight(
                         forTopRegionHeight: previewGeometry.topRegionHeight
                     )
@@ -640,8 +605,12 @@ enum CodexPreviewRenderer {
                 initialHoveredContextThreadID: initialHoveredContextThreadID,
                 initialResetSummaryHover: initialResetSummaryHover,
                 initialIslandSettingsPresented: initialIslandSettingsPresented,
+                initialTokenChartRange: initialTokenChartRange,
                 previewLanguagePreference: previewLanguagePreference,
                 previewColorTheme: previewColorTheme,
+                activityChartExpanded: activityChartExpanded,
+                previewAgyLocalUsage: previewAgyLocalUsage,
+                previewAgySessions: previewAgySessions,
                 size: CGSize(width: width, height: height ?? defaultHeight),
                 scale: scale,
                 to: url
@@ -690,18 +659,6 @@ enum CodexPreviewRenderer {
             snapshot: noResetSnapshot
         )
 
-        var partialHistorySnapshot = snapshot
-        if let todayTokens = snapshot.todayThreadTokens {
-            partialHistorySnapshot.chartCreditTotals = [
-                Calendar.autoupdatingCurrent.startOfDay(for: Date()):
-                    CodexChartCreditTotal(tokens: Double(todayTokens / 2), credits: 1234.567)
-            ]
-        }
-        try renderMatrixPreview(
-            named: "matrix-expanded-chart-credits-partial-history.png",
-            snapshot: partialHistorySnapshot
-        )
-
         var exhaustedQuotaSnapshot = snapshot
         exhaustedQuotaSnapshot.rateLimit?.primary?.usedPercent = 100
         try renderMatrixPreview(
@@ -737,7 +694,7 @@ enum CodexPreviewRenderer {
 
         var longIdentitySnapshot = snapshot
         longIdentitySnapshot.profileIdentity.displayName =
-            "Codex Island · Visual Design Review"
+            "x-island · Visual Design Review"
         longIdentitySnapshot.account.planType = "enterprise_cbp_automation"
         longIdentitySnapshot.rateLimit?.planType = "enterprise_cbp_automation"
         try renderMatrixPreview(
@@ -792,8 +749,7 @@ enum CodexPreviewRenderer {
             reasoningOutputTokens: 1_077_695,
             totalTokens: 1_436_557_562,
             contextTokensUsed: 188_432,
-            contextWindowTokens: 258_400,
-            creditEstimate: CodexThreadCreditEstimate(credits: 57_251.889875)
+            contextWindowTokens: 258_400
         )
         try renderMatrixPreview(
             named: "matrix-expanded-notch-token-popover-large-english-scale-2x.png",
@@ -806,80 +762,6 @@ enum CodexPreviewRenderer {
             snapshot: largeSessionTokenSnapshot,
             initialHoveredTokenThreadID: "preview-2",
             previewLanguagePreference: .chinese
-        )
-
-        var creditScreenshotSnapshot = englishSnapshot
-        creditScreenshotSnapshot.recentThreads[1].model = "gpt-6-astra"
-        creditScreenshotSnapshot.recentThreads[1].serviceTier = "default"
-        creditScreenshotSnapshot.recentThreads[1].serviceTierSource = .recorded
-        creditScreenshotSnapshot.recentThreads[1].tokenUsage = ThreadTokenUsage(
-            inputTokens: 1_266_278, cachedInputTokens: 1_199_104,
-            outputTokens: 6_717, reasoningOutputTokens: 1_835, totalTokens: 1_272_995,
-            creditEstimate: CodexThreadCreditEstimate(credits: 55.16735)
-        )
-        try renderMatrixPreview(
-            named: "matrix-expanded-token-credits-screenshot-english-scale-2x.png",
-            snapshot: creditScreenshotSnapshot,
-            initialHoveredTokenThreadID: "preview-2",
-            previewLanguagePreference: .english
-        )
-        try renderMatrixPreview(
-            named: "matrix-expanded-token-credits-screenshot-chinese-scale-2x.png",
-            snapshot: creditScreenshotSnapshot,
-            initialHoveredTokenThreadID: "preview-2",
-            previewLanguagePreference: .chinese
-        )
-        try renderMatrixPreview(
-            named: "matrix-expanded-token-credits-tsinghua-scale-2x.png",
-            snapshot: creditScreenshotSnapshot,
-            initialHoveredTokenThreadID: "preview-2",
-            previewLanguagePreference: .chinese,
-            previewColorTheme: .tsinghua
-        )
-        let creditThemeStates: [(
-            name: String, showsCredits: Bool, range: TokenChartRange,
-            usagePopover: Bool, legend: CreditChartLegendKind?
-        )] = [
-            ("daily", true, .days30, false, nil),
-            ("hourly", true, .hours48, false, nil),
-            ("tokens-usage", false, .days30, true, nil),
-            ("credits-usage", true, .days30, true, nil),
-            ("standard-legend", true, .days30, false, .standard),
-            ("actual-legend", true, .days30, false, .actual)
-        ]
-        for theme in IslandColorTheme.allCases {
-            for language in [IslandLanguagePreference.chinese, .english] {
-                for state in creditThemeStates {
-                    var themeSnapshot = creditScreenshotSnapshot
-                    if state.range == .hours48 {
-                        themeSnapshot.chartCreditTotals = hourlyCreditSnapshot.chartCreditTotals
-                    }
-                    let url = directory.appendingPathComponent(
-                        "codex-island-credits-theme-\(language.rawValue)-\(theme.rawValue)-\(state.name).png"
-                    )
-                    try render(
-                        snapshot: themeSnapshot,
-                        displayGeometry: geometry,
-                        expanded: true,
-                        initialHoveredTokenThreadID: state.usagePopover ? "preview-2" : nil,
-                        initialHoveredChartLegend: state.legend,
-                        initialTokenChartRange: state.range,
-                        previewLanguagePreference: language,
-                        previewColorTheme: theme,
-                        previewShowsCredits: state.showsCredits,
-                        size: expandedSize,
-                        to: url
-                    )
-                    outputURLs.append(url)
-                }
-            }
-        }
-        creditScreenshotSnapshot.recentThreads[1].tokenUsage?.creditEstimate = nil
-        try renderMatrixPreview(
-            named: "matrix-expanded-token-credits-unavailable-scale-2x.png",
-            snapshot: creditScreenshotSnapshot,
-            initialHoveredTokenThreadID: "preview-2",
-            previewLanguagePreference: .english
         )
 
         var headerWidthBoundarySnapshot = englishSnapshot
@@ -923,7 +805,60 @@ enum CodexPreviewRenderer {
             width: IslandLayout.compactWidth(forNotchWidth: geometry.notchWidth)
         )
 
-        var configurationPreview = CodexCreditConfiguration.bundled
+        try renderMatrixPreview(
+            named: "matrix-compact-combined-today.png", snapshot: snapshot, expanded: false,
+            width: IslandLayout.compactWidth(forNotchWidth: geometry.notchWidth), previewAgyLocalUsage: agyLocalUsage
+        )
+        var agyWithoutHistory = agyLocalUsage
+        agyWithoutHistory.history = nil
+        for range in [TokenChartRange.days30, .hours48] {
+            try renderMatrixPreview(
+                named: range == .days30 ? "matrix-dashboard-usage-daily.png" : "matrix-dashboard-usage-hourly.png",
+                snapshot: snapshot, previewLanguagePreference: .chinese, previewColorTheme: .meituan,
+                initialTokenChartRange: range,
+                previewAgyLocalUsage: agyLocalUsage, previewAgySessions: [agySession]
+            )
+            try renderMatrixPreview(
+                named: range == .days30 ? "matrix-dashboard-chart-collapsed.png" : "matrix-dashboard-hourly-collapsed.png",
+                snapshot: snapshot, previewLanguagePreference: .chinese, previewColorTheme: .meituan,
+                activityChartExpanded: false, initialTokenChartRange: range,
+                previewAgyLocalUsage: agyWithoutHistory, previewAgySessions: [agySession]
+            )
+        }
+        var plusSnapshot = snapshot
+        plusSnapshot.account.planType = "plus"
+        plusSnapshot.rateLimit?.planType = "plus"
+        plusSnapshot.rateLimit?.secondary = snapshot.rateLimit?.primary
+        plusSnapshot.rateLimit?.primary = RateLimitWindow(
+            usedPercent: 12, windowDurationMinutes: 300, resetsAt: Date().addingTimeInterval(90 * 60)
+        )
+        for language in [IslandLanguagePreference.chinese, .english] {
+            try renderMatrixPreview(
+                named: "matrix-dashboard-plus-\(language.rawValue).png", snapshot: plusSnapshot,
+                previewLanguagePreference: language, previewColorTheme: .meituan,
+                activityChartExpanded: false, previewAgyLocalUsage: agyWithoutHistory
+            )
+        }
+        try renderMatrixPreview(
+            named: "matrix-dashboard-mixed-recent.png", snapshot: snapshot,
+            previewLanguagePreference: .chinese, previewColorTheme: .meituan,
+            activityChartExpanded: false, previewAgyLocalUsage: agyLocalUsage
+        )
+        try renderMatrixPreview(
+            named: "matrix-dashboard-agy-context.png", snapshot: snapshot,
+            initialHoveredContextThreadID: "agy-\(agySession.id)",
+            previewLanguagePreference: .chinese, previewColorTheme: .meituan,
+            activityChartExpanded: false, previewAgyLocalUsage: agyLocalUsage
+        )
+        var fullAgyUsage = agyLocalUsage
+        fullAgyUsage.sessions[agySession.id]?.contextWindow = .init(used: 512_000, capacity: 512_000)
+        try renderMatrixPreview(
+            named: "matrix-dashboard-agy-context-full.png", snapshot: snapshot,
+            previewLanguagePreference: .chinese, previewColorTheme: .meituan,
+            activityChartExpanded: false, previewAgyLocalUsage: fullAgyUsage
+        )
+
+        var configurationPreview = CodexModelConfiguration.bundled
         configurationPreview?.catalog = [
             .init(id: "gpt-6-astra", displayName: "GPT-6 Astra", reasoningEfforts: ["high"], serviceTiers: ["priority"]),
             .init(id: "gpt-5.6-sol", displayName: "GPT-5.6 Sol", reasoningEfforts: ["high"], serviceTiers: ["priority"]),
@@ -937,12 +872,12 @@ enum CodexPreviewRenderer {
         configurationPreview?.pricingUpdatedAt = Date()
         configurationPreview?.catalogUpdatedAt = Date()
         if let path = ProcessInfo.processInfo.environment["CODEX_ISLAND_PREVIEW_CONFIGURATION_PATH"] {
-            configurationPreview = try CodexCreditConfiguration.decode(Data(contentsOf: URL(fileURLWithPath: path)))
+            configurationPreview = try CodexModelConfiguration.decode(Data(contentsOf: URL(fileURLWithPath: path)))
         }
         let configurationService = CodexConfigurationService(persistenceEnabled: false, initialConfiguration: configurationPreview)
         for language in [IslandLanguagePreference.chinese, .english] {
             for page in [IslandPage.islandSettings, .modelInformation] {
-                let url = directory.appendingPathComponent("codex-island-configuration-\(page.rawValue)-\(language.rawValue).png")
+                let url = directory.appendingPathComponent("x-island-configuration-\(page.rawValue)-\(language.rawValue).png")
                 try render(snapshot: snapshot, displayGeometry: geometry, expanded: true,
                            previewLanguagePreference: language, configurationService: configurationService,
                            initialPage: page, size: expandedSize, to: url)
@@ -951,7 +886,7 @@ enum CodexPreviewRenderer {
         }
 
         for language in [IslandInterfaceLanguage.chinese, .english] {
-            let aaURL = directory.appendingPathComponent("codex-island-aa-\(language.rawValue).png")
+            let aaURL = directory.appendingPathComponent("x-island-aa-\(language.rawValue).png")
             let aaSize = CGSize(width: 472, height: 600)
             let aaRenderer = ImageRenderer(content: CodexAAScoresSection(configuration: configurationPreview,
                 language: language)
@@ -968,29 +903,13 @@ enum CodexPreviewRenderer {
             var longestInterval = configurationPreview
             longestInterval?.updateIntervalDays = 365
             let updateService = CodexConfigurationService(persistenceEnabled: false, initialConfiguration: longestInterval)
-            let updateURL = directory.appendingPathComponent("codex-island-model-update-365-\(language.rawValue).png")
+            let updateURL = directory.appendingPathComponent("x-island-model-update-365-\(language.rawValue).png")
             let updateSize = CGSize(width: 472, height: IslandLayout.settingsRowHeight)
             try renderHostedView(CodexConfigurationUpdateCard(service: updateService, language: language, theme: .meituan)
                 .frame(width: updateSize.width, height: updateSize.height).background(Color.black),
                 size: updateSize, scale: 2, to: updateURL)
             outputURLs.append(updateURL)
-            let cardURL = directory.appendingPathComponent("codex-island-allowance-\(language.rawValue)-display.png")
-            let cardSize = CGSize(width: 440, height: 220)
-            try renderHostedView(CodexSubscriptionEstimatesCard(service: configurationService,
-                language: language, theme: .meituan)
-                .padding(14).frame(width: cardSize.width, height: cardSize.height)
-                .background(Color.black), size: cardSize, scale: 2, to: cardURL)
-            outputURLs.append(cardURL)
-            for draft in ["1250", "1500", "invalid"] {
-                let popoverURL = directory.appendingPathComponent("codex-island-allowance-\(language.rawValue)-popover-\(draft).png")
-                let size = CGSize(width: 320, height: 290)
-                try renderHostedView(CodexPlusCreditPopover(service: configurationService,
-                    language: language, theme: .meituan, initialDraft: draft, onCancel: {}, onSave: {})
-                    .frame(width: size.width, height: size.height).background(Color.black),
-                    size: size, scale: 2, to: popoverURL)
-                outputURLs.append(popoverURL)
-            }
-            let url = directory.appendingPathComponent("codex-island-configuration-details-\(language.rawValue).png")
+            let url = directory.appendingPathComponent("x-island-configuration-details-\(language.rawValue).png")
             let size = CGSize(width: 500, height: 1500)
             try renderHostedView(CodexModelInformationPage(service: configurationService,
                 language: language, theme: .meituan, onBack: {})
@@ -999,31 +918,17 @@ enum CodexPreviewRenderer {
             outputURLs.append(url)
         }
 
-        // Exercise every current subscription badge and the per-plan estimate
-        // with the same initialized account card in both interface languages.
+        // Exercise each subscription badge in both languages.
         for plan in CodexSubscriptionPlan.allCases {
             var planSnapshot = snapshot
             planSnapshot.account.planType = plan.rawValue
             planSnapshot.rateLimit?.planType = plan.rawValue
             planSnapshot.rateLimit?.primary?.usedPercent = 3
             for language in [IslandLanguagePreference.chinese, .english] {
-                for credits in plan.isPro ? [false, true] : [true] {
-                    let mode = credits ? "credits" : "tokens"
-                    let url = directory.appendingPathComponent(
-                        "matrix-plan-\(plan.rawValue)-\(language.rawValue)-\(mode)-2x.png"
-                    )
-                    try render(
-                        snapshot: planSnapshot,
-                        displayGeometry: geometry,
-                        expanded: true,
-                        previewLanguagePreference: language,
-                        previewShowsCredits: credits,
-                        size: expandedSize,
-                        scale: 2,
-                        to: url
-                    )
-                    outputURLs.append(url)
-                }
+                try renderMatrixPreview(
+                    named: "matrix-plan-\(plan.rawValue)-\(language.rawValue)-tokens-2x.png",
+                    snapshot: planSnapshot, previewLanguagePreference: language
+                )
             }
         }
 
@@ -1031,31 +936,12 @@ enum CodexPreviewRenderer {
         var modelSnapshot = snapshot
         for (index, model) in ["gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-astra"].enumerated() {
             modelSnapshot.recentThreads[index].model = model
-            if let usage = modelSnapshot.recentThreads[index].tokenUsage {
-                let estimate = CodexCreditRateCard.credits(
-                    model: model, serviceTier: modelSnapshot.recentThreads[index].serviceTier,
-                    inputTokens: usage.inputTokens, cachedInputTokens: usage.cachedInputTokens,
-                    outputTokens: usage.outputTokens
-                ).map { CodexThreadCreditEstimate(credits: $0) }
-                modelSnapshot.recentThreads[index].tokenUsage?.creditEstimate = estimate
-            }
         }
         for language in [IslandLanguagePreference.chinese, .english] {
-            for credits in [false, true] {
-                let mode = credits ? "credits" : "tokens"
-                let url = directory.appendingPathComponent("matrix-models-terra-\(language.rawValue)-\(mode)-2x.png")
-                try render(
-                    snapshot: modelSnapshot,
-                    displayGeometry: geometry,
-                    expanded: true,
-                    previewLanguagePreference: language,
-                    previewShowsCredits: credits,
-                    size: expandedSize,
-                    scale: 2,
-                    to: url
-                )
-                outputURLs.append(url)
-            }
+            try renderMatrixPreview(
+                named: "matrix-models-terra-\(language.rawValue)-tokens-2x.png",
+                snapshot: modelSnapshot, previewLanguagePreference: language
+            )
         }
 
         return outputURLs
@@ -1126,7 +1012,6 @@ enum CodexPreviewRenderer {
         initialHoveredTokenThreadID: String? = nil,
         initialHoveredContextThreadID: String? = nil,
         initialResetSummaryHover: Bool = false,
-        initialHoveredChartLegend: CreditChartLegendKind? = nil,
         initialIslandSettingsPresented: Bool = false,
         previewDisplayPickerPresentation: Bool? = nil,
         initialHoveredHeaderAction: IslandHeaderAction? = nil,
@@ -1135,14 +1020,16 @@ enum CodexPreviewRenderer {
         previewLanguagePreference: IslandLanguagePreference? = nil,
         previewColorTheme: IslandColorTheme = .ocean,
         previewSettingsEnabled: Bool? = nil,
-        previewShowsCredits: Bool? = nil,
         configurationService: CodexConfigurationService? = nil,
         initialPage: IslandPage? = nil,
+        activityChartExpanded: Bool = true,
+        previewAgyLocalUsage: AgyLocalUsage? = nil,
+        previewAgySessions: [AgyActivity.Session] = [],
         size: CGSize,
         scale: CGFloat = 2,
         to url: URL
     ) throws {
-        // Preview control states and usage modes without changing saved
+        // Preview control states without changing saved
         // preferences or registering a real login item.
         let previousArguments = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
         var arguments = previousArguments
@@ -1152,12 +1039,7 @@ enum CodexPreviewRenderer {
             }
             arguments[TaskSoundPlayer.completionVolumeKey] = TaskSoundPlayer.defaultCompletionVolume
         }
-        if let showsCredits = previewShowsCredits {
-            arguments["codexIsland.remainingShowsCredits"] = showsCredits
-            arguments["codexIsland.tokenChartShowsActual"] = true
-            arguments["codexIsland.tokenChartShowsBilled"] = true
-        }
-        let hasPreviewOverrides = previewSettingsEnabled != nil || previewShowsCredits != nil
+        let hasPreviewOverrides = previewSettingsEnabled != nil
         if hasPreviewOverrides {
             UserDefaults.standard.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
         }
@@ -1173,7 +1055,9 @@ enum CodexPreviewRenderer {
         if expanded {
             renderedSize = CGSize(
                 width: size.width,
-                height: IslandLayout.expandedBodyHeight
+                height: IslandLayout.expandedBodyHeight(
+                    for: page, isActivityChartExpanded: activityChartExpanded
+                )
                     + IslandLayout.expandedHeaderHeight(forTopRegionHeight: displayGeometry.topRegionHeight)
             )
         } else {
@@ -1201,12 +1085,10 @@ enum CodexPreviewRenderer {
             displayGeometry: displayGeometry,
             displaySelection: displaySelection,
             configurationService: configurationService,
-            navigation: IslandNavigation(page: page),
+            navigation: IslandNavigation(page: page, activityChartExpanded: activityChartExpanded, defaults: nil),
             initialHoveredTokenThreadID: initialHoveredTokenThreadID,
             initialHoveredContextThreadID: initialHoveredContextThreadID,
             initialResetSummaryHover: initialResetSummaryHover,
-            initialHoveredChartLegend: UserDefaults.standard.bool(forKey: "codexIsland.remainingShowsCredits")
-                ? initialHoveredChartLegend : nil,
             initialIslandSettingsPresented: initialIslandSettingsPresented,
             previewDisplayPickerPresentation: previewDisplayPickerPresentation,
             initialHoveredHeaderAction: initialHoveredHeaderAction,
@@ -1214,6 +1096,9 @@ enum CodexPreviewRenderer {
             initialTokenChartRange: initialTokenChartRange,
             previewLanguagePreference: previewLanguagePreference,
             previewColorTheme: previewColorTheme,
+            previewAgyUsage: previewAgyUsage,
+            previewAgyLocalUsage: previewAgyLocalUsage,
+            previewAgySessions: previewAgySessions,
             launchAtLoginBackend: LaunchAtLoginBackend(
                 readStatus: { previewSettingsEnabled == true ? .enabled : .notRegistered },
                 register: {},
@@ -1246,6 +1131,21 @@ enum CodexPreviewRenderer {
         }
         try png.write(to: url, options: .atomic)
     }
+
+    private static let previewAgyUsage: AgyUsageState = {
+        let weeklyReset = Date().addingTimeInterval(4 * 86_400).ISO8601Format()
+        let fiveHourReset = Date().addingTimeInterval(90 * 60).ISO8601Format()
+        let json = """
+        [{"name":"Gemini Models","buckets":[
+            {"name":"Weekly","window":"weekly","remaining_fraction":0.76,"reset_time":"\(weeklyReset)"},
+            {"name":"Five hours","window":"5h","remaining_fraction":0.35,"reset_time":"\(fiveHourReset)"}
+        ]}]
+        """
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return AgyUsageState(groups: try? decoder.decode([AgyQuotaGroup].self, from: Data(json.utf8)),
+                             account: AgyAccount(email: "alex@example.test", plan: "Google AI Pro"))
+    }()
 
     /// AppKit-backed scroll views and editable controls are omitted by
     /// ImageRenderer. Host the actual view hierarchy for these page previews.
@@ -1281,7 +1181,7 @@ enum CodexPreviewRenderer {
         case renderFailed
 
         var errorDescription: String? {
-            "无法渲染 Codex Island 预览图"
+            "无法渲染 x-island 预览图"
         }
     }
 }

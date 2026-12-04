@@ -1,0 +1,175 @@
+{
+  "schemaVersion": 2,
+  "revision": "2026-12-04",
+  "unit": "usd_per_million_tokens",
+  "sources": [
+    "https://developers.openai.com/api/docs/pricing",
+    "https://developers.openai.com/api/docs/models/gpt-5.3-codex",
+    "https://aistudio.google.com/docs/pricing"
+  ],
+  "models": [
+    {
+      "id": "gpt-6.2-astra",
+      "verifiedOn": "2026-12-04",
+      "rate": {
+        "input": 8.0,
+        "cachedInput": 0.4,
+        "output": 40.0
+      }
+    },
+    {
+      "id": "gpt-6.2-sol",
+      "verifiedOn": "2026-12-04",
+      "rate": {
+        "input": 2.0,
+        "cachedInput": 0.1,
+        "output": 10.0
+      }
+    },
+    {
+      "id": "gpt-6-astra",
+      "verifiedOn": "2026-12-04",
+      "rate": {
+        "input": 10.0,
+        "cachedInput": 1.0,
+        "output": 50.0
+      }
+    },
+    {
+      "id": "gpt-6.1-sol",
+      "verifiedOn": "2026-12-04",
+      "rate": {
+        "input": 2.0,
+        "cachedInput": 0.1,
+        "output": 10.0
+      }
+    },
+    {
+      "id": "gpt-6.1-terra",
+      "verifiedOn": "2026-12-04",
+      "rate": {
+        "input": 1.0,
+        "cachedInput": 0.05,
+        "output": 5.0
+      }
+    },
+    {
+      "id": "gpt-6-sol",
+      "verifiedOn": "2026-12-04",
+      "rate": {
+        "input": 2.0,
+        "cachedInput": 0.2,
+        "output": 10.0
+      }
+    },
+    {
+      "id": "gpt-6-luna",
+      "verifiedOn": "2026-12-04",
+      "rate": {
+        "input": 0.1,
+        "cachedInput": 0.01,
+        "output": 0.5
+      }
+    },
+    {
+      "id": "gpt-5.6-sol",
+      "verifiedOn": "2026-12-04",
+      "rate": {
+        "input": 5.0,
+        "cachedInput": 0.5,
+        "output": 30.0
+      }
+    },
+    {
+      "id": "gpt-5.6-terra",
+      "verifiedOn": "2026-12-04",
+      "rate": {
+        "input": 2.0,
+        "cachedInput": 0.2,
+        "output": 12.0
+      }
+    },
+    {
+      "id": "gpt-5.6-luna",
+      "verifiedOn": "2026-12-04",
+      "rate": {
+        "input": 0.2,
+        "cachedInput": 0.02,
+        "output": 1.2
+      }
+    },
+    {
+      "id": "gpt-5.5",
+      "verifiedOn": "2026-12-04",
+      "rate": {
+        "input": 5.0,
+        "cachedInput": 0.5,
+        "output": 30.0
+      }
+    },
+    {
+      "id": "gpt-5.4",
+      "verifiedOn": "2026-12-04",
+      "rate": {
+        "input": 2.5,
+        "cachedInput": 0.25,
+        "output": 15.0
+      }
+    },
+    {
+      "id": "gpt-5.4-mini",
+      "verifiedOn": "2026-12-04",
+      "rate": {
+        "input": 0.75,
+        "cachedInput": 0.075,
+        "output": 4.5
+      }
+    },
+    {
+      "id": "gpt-5.3-codex",
+      "verifiedOn": "2026-12-04",
+      "rate": {
+        "input": 1.75,
+        "cachedInput": 0.175,
+        "output": 14.0
+      }
+    },
+    {
+      "id": "gpt-5.2",
+      "verifiedOn": "2026-12-04",
+      "rate": {
+        "input": 1.75,
+        "cachedInput": 0.175,
+        "output": 14.0
+      }
+    },
+    {
+      "id": "gemini-4-neon",
+      "verifiedOn": "2026-12-04",
+      "rate": {
+        "input": 3.0,
+        "cachedInput": 0.15,
+        "output": 15.0
+      }
+    },
+    {
+      "id": "gemini-4-carbon",
+      "verifiedOn": "2026-12-04",
+      "rate": {
+        "input": 4.0,
+        "cachedInput": 0.2,
+        "output": 20.0
+      }
+    },
+    {
+      "id": "gemini-4-hydrogen",
+      "verifiedOn": "2026-12-04",
+      "rate": {
+        "input": 1.5,
+        "cachedInput": 0.075,
+        "output": 7.5
+      }
+    }
+  ],
+  "updateIntervalDays": 7
+}

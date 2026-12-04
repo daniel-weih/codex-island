@@ -22,7 +22,7 @@ struct CodexConfigurationUpdateCard: View {
                 .frame(width: 30, height: 30)
                 .background(theme.accent.opacity(0.09), in: RoundedRectangle(cornerRadius: 6))
             VStack(alignment: .leading, spacing: 2) {
-                Text(language.text("模型评分及额度信息", "Model scores & credits"))
+                Text(language.text("模型评分与价格", "Model scores & prices"))
                     .font(.system(size: 11.5, weight: .semibold, design: .rounded))
                     .foregroundStyle(.white.opacity(0.72))
                     .lineLimit(1)
@@ -96,7 +96,7 @@ struct CodexModelInformationPage: View {
         VStack(spacing: 6) {
             HStack(spacing: 6) {
                 Button(action: onBack) { Image(systemName: "chevron.left") }.buttonStyle(.plain)
-                Text(language.text("模型评分及额度信息", "Model scores & credits")).fontWeight(.semibold).fixedSize()
+                Text(language.text("模型评分与价格", "Model scores & prices")).fontWeight(.semibold).fixedSize()
                 Button { showsUpdateDetails = true } label: {
                     Text(language.text("（自动同步、不消耗额度）", "(Auto sync, no credit usage)"))
                         .font(.system(size: 10)).foregroundStyle(.white.opacity(0.4))
@@ -119,32 +119,34 @@ struct CodexModelInformationPage: View {
                     CodexAAScoresSection(configuration: service.configuration, language: language)
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Text(language.text("Credits 消耗", "Credit usage"))
+                            Text(language.text("API 价格", "API pricing"))
                                 .fontWeight(.semibold).fixedSize()
-                            Text(language.text("（credits / 百万 Token）", "(credits / 1M tokens)"))
+                            Text(language.text("（$ / 百万 Token）", "($ / 1M tokens)"))
                                 .font(.system(size: 10)).foregroundStyle(.white.opacity(0.45))
                                 .fixedSize(horizontal: false, vertical: true)
                         }
+                        .help(language.text("标准文本费率。OpenAI 使用短上下文价格，Gemini 使用付费档价格。",
+                                            "Standard text rates. OpenAI uses short-context pricing and Gemini uses the paid tier."))
                         Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 2) {
                             GridRow {
                                 Text(language.text("模型", "Model"))
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                 Text(language.text("输入", "Input")).gridColumnAlignment(.trailing)
-                                Text(language.text("缓存", "Cached")).gridColumnAlignment(.trailing)
+                                Text(language.text("缓存命中", "Cache hit")).gridColumnAlignment(.trailing)
                                 Text(language.text("输出", "Output")).gridColumnAlignment(.trailing)
                             }
                             .font(.system(size: 10)).foregroundStyle(.white.opacity(0.4))
                             Divider().overlay(.white.opacity(0.08)).gridCellUnsizedAxes(.horizontal)
-                            ForEach(service.configuration?.creditModels ?? [], id: \.id) { model in
+                            ForEach(service.configuration?.pricingModels ?? [], id: \.id) { model in
                                 let isOlder = olderModelIDs.contains(model.id)
                                 let rate = service.configuration?.rate(for: model.id)
                                 GridRow {
                                     Text(model.displayName).lineLimit(1)
                                         .foregroundStyle(.white.opacity(isOlder ? 0.4 : 0.8))
                                         .help(model.displayName)
-                                    creditRateCell(rate?.input, isOlder: isOlder)
-                                    creditRateCell(rate?.cachedInput, isOlder: isOlder)
-                                    creditRateCell(rate?.output, isOlder: isOlder)
+                                    priceCell(rate?.input, isOlder: isOlder)
+                                    priceCell(rate?.cachedInput, isOlder: isOlder)
+                                    priceCell(rate?.output, isOlder: isOlder)
                                 }
                             }
                         }
@@ -153,7 +155,6 @@ struct CodexModelInformationPage: View {
                         }
                     }
                     .modifier(CodexModelInfoCardStyle())
-                    CodexSubscriptionEstimatesCard(service: service, language: language, theme: theme)
                 }.font(.system(size: 11))
             }
         }
@@ -164,15 +165,16 @@ struct CodexModelInformationPage: View {
     private var updateDetails: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(language.text("更新详情", "Update details")).fontWeight(.semibold)
-            Text(language.text("读取 OpenAI 费率、Codex 目录与 AA 官网评分，不调用模型。AA 评分跟随官网最新版本。",
-                               "Reads OpenAI pricing, the Codex catalog and AA scores without model calls. Scores follow the latest AA index."))
+            Text(language.text("自动同步 OpenAI 和 Google 的标准 API 价格、Codex 目录及 AA 评分，不调用模型。",
+                               "Syncs OpenAI and Google Standard API prices, the Codex catalog and AA scores without model calls."))
                 .foregroundStyle(.white.opacity(0.45)).fixedSize(horizontal: false, vertical: true)
             metadata(language.text("费率更新", "Pricing updated"), date(service.configuration?.pricingUpdatedAt))
             metadata(language.text("目录更新", "Catalog updated"), date(service.configuration?.catalogUpdatedAt))
             metadata(language.text("AA 更新", "AA updated"), date(service.configuration?.aaUpdatedAt))
             metadata(language.text("下次更新", "Next update"), date(service.nextUpdate))
             HStack {
-                Link(language.text("官方费率", "Official pricing"), destination: CodexConfigurationRefresh.pricingURL)
+                Link("OpenAI", destination: CodexConfigurationRefresh.openAIPricingURL)
+                Link("Google", destination: CodexConfigurationRefresh.geminiPricingURL)
                 Link("AA", destination: CodexArtificialAnalysis.modelsURL)
                 Spacer()
                 Button(language.text("显示配置文件", "Show configuration file")) {
@@ -187,9 +189,10 @@ struct CodexModelInformationPage: View {
     private func metadata(_ title: String, _ value: String) -> some View {
         HStack { Text(title).foregroundStyle(.white.opacity(0.5)); Spacer(); Text(value).monospacedDigit() }
     }
-    private func number(_ value: Double) -> String { String(format: "%g", value) }
-    private func creditRateCell(_ value: Double?, isOlder: Bool) -> some View {
-        Text(value.map(number) ?? "—").monospacedDigit()
+    private func priceCell(_ value: Double?, isOlder: Bool) -> some View {
+        let format = FloatingPointFormatStyle<Double>.Currency(code: "USD", locale: Locale(identifier: "en_US"))
+            .precision(.fractionLength(2...6))
+        return Text(value.map { $0.formatted(format) } ?? "—").monospacedDigit()
             .font(.system(size: 10)).foregroundStyle(.white.opacity(isOlder ? 0.4 : 0.65))
             .frame(minWidth: 44, alignment: .trailing)
     }
@@ -199,16 +202,22 @@ struct CodexModelInformationPage: View {
 }
 
 struct CodexAAScoresSection: View {
-    let configuration: CodexCreditConfiguration?
+    let configuration: CodexModelConfiguration?
     let language: IslandInterfaceLanguage
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(language.text("AA 评分", "AA scores")).fontWeight(.semibold)
+                Text(language.text("AA 评分", "AA scores")).fontWeight(.semibold).fixedSize()
                 Text(language.text("（\(aaIndexLabel)）", "(\(aaIndexLabel))"))
                     .font(.system(size: 10)).foregroundStyle(.white.opacity(0.4))
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(1).layoutPriority(1)
+                if let updated = configuration?.aaUpdatedAt {
+                    let updateLabel = language.text("更新于 ", "Updated ") + language.updateDate(updated)
+                    Text(updateLabel)
+                        .font(.system(size: 10)).foregroundStyle(.white.opacity(0.4))
+                        .lineLimit(1).help(updateLabel)
+                }
             }
             if !models.isEmpty {
                 ViewThatFits(in: .horizontal) {
@@ -218,11 +227,6 @@ struct CodexAAScoresSection: View {
                     }
                 }
             }
-            if let updated = configuration?.aaUpdatedAt {
-                Text(language.text("更新于 ", "Updated ") + language.updateDate(updated)
-                     + language.text(" · — 暂无评分", " · — No score"))
-                    .font(.system(size: 10)).foregroundStyle(.white.opacity(0.4))
-            }
             if configuration?.catalog?.isEmpty != false {
                 Text(language.text("目录将在首次更新后显示", "Catalog appears after the first update")).foregroundStyle(.white.opacity(0.4))
             }
@@ -231,7 +235,7 @@ struct CodexAAScoresSection: View {
         .font(.system(size: 11))
         .foregroundStyle(.white.opacity(0.8))
     }
-    private var models: [CodexCreditConfiguration.CatalogModel] { configuration?.aaModels ?? [] }
+    private var models: [CodexModelConfiguration.CatalogModel] { configuration?.aaModels ?? [] }
 
     private var efforts: [String] {
         let visibleIDs = Set(models.map(\.id))
@@ -260,8 +264,10 @@ struct CodexAAScoresSection: View {
                         .foregroundStyle(.white.opacity(0.8))
                         .help(model.displayName)
                     ForEach(efforts, id: \.self) { effort in
-                        Text(score(model.id, effort: effort)).monospacedDigit()
+                        let value = score(model.id, effort: effort)
+                        Text(value ?? "—").monospacedDigit()
                             .font(.system(size: 10)).foregroundStyle(.white.opacity(0.6))
+                            .accessibilityLabel(value ?? language.text("暂无评分", "No score"))
                     }
                 }
             }
@@ -272,258 +278,8 @@ struct CodexAAScoresSection: View {
         "Intelligence Index" + (configuration?.aaIndexVersion.map { " " + $0 } ?? "")
     }
 
-    private func score(_ modelID: String, effort: String) -> String {
+    private func score(_ modelID: String, effort: String) -> String? {
         let value = configuration?.aaScores?.first { $0.model == modelID && $0.effort == effort }?.score
-        return value.map { String(format: "%.1f", $0) } ?? "—"
-    }
-}
-
-struct CodexSubscriptionEstimatesCard: View {
-    @ObservedObject var service: CodexConfigurationService
-    let language: IslandInterfaceLanguage
-    let theme: IslandColorTheme
-
-    private var derivedPlans: [String] {
-        let ordered = ["prolite", "pro", "promax"]
-        let configured = Set((service.configuration?.subscriptionEstimates ?? [:]).keys)
-            .union((service.configuration?.subscriptionMultipliers ?? [:]).keys)
-        return ordered + configured.filter { $0 != "plus" && !ordered.contains($0) }.sorted()
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(language.text("订阅额度估算", "Subscription estimates"))
-                    .font(.system(size: 11, weight: .semibold))
-                    .fixedSize()
-                Text(language.text("（以 Plus 为基准，可修改）", "(Based on Plus · editable)"))
-                    .font(.system(size: 10)).foregroundStyle(.white.opacity(0.4))
-                    .fixedSize(horizontal: false, vertical: true)
-                Image(systemName: "questionmark.circle")
-                    .font(.system(size: 10)).foregroundStyle(.white.opacity(0.35))
-                    .help(language.text("以 Plus 为基准按倍率估算，不代表官方账户余额。修改 Plus 后，Pro 额度会同步更新。",
-                                        "Estimates scale from Plus and are not official account balances. Editing Plus updates all Pro allowances."))
-                    .accessibilityLabel(language.text("订阅额度估算说明", "About subscription estimates"))
-                Spacer()
-                Text("credits").font(.system(size: 10)).foregroundStyle(.white.opacity(0.35))
-            }
-            .padding(.bottom, 4)
-
-            CodexPlusCreditEditor(service: service, language: language, theme: theme)
-            Divider().overlay(.white.opacity(0.04)).padding(.vertical, 2)
-            ForEach(derivedPlans, id: \.self) { plan in
-                HStack(spacing: 6) {
-                    Text(CodexSubscriptionPlan(rawValue: plan)?.displayName ?? plan)
-                        .foregroundStyle(.white.opacity(0.65))
-                    if let multiplier = service.configuration?.subscriptionMultipliers?[plan] {
-                        Text("×" + Self.number(multiplier))
-                            .font(.system(size: 9)).monospacedDigit()
-                            .foregroundStyle(.white.opacity(0.35))
-                    }
-                    Spacer(minLength: 8)
-                    Text(service.configuration?.subscriptionCredits(for: plan).map { "≈ " + Self.number($0) } ?? "—")
-                        .monospacedDigit().foregroundStyle(.white.opacity(0.75))
-                }
-                .frame(minHeight: 18)
-            }
-
-        }
-        .font(.system(size: 11))
-        .foregroundStyle(.white.opacity(0.85))
-        .modifier(CodexModelInfoCardStyle())
-    }
-
-    fileprivate static func number(_ value: Double) -> String {
-        value.formatted(.number.grouping(.automatic).precision(.fractionLength(0...6)))
-    }
-}
-
-struct CodexPlusCreditEditor: View {
-    @ObservedObject var service: CodexConfigurationService
-    let language: IslandInterfaceLanguage
-    let theme: IslandColorTheme
-    @State private var isEditing = false
-    @State private var saved = false
-    @State private var isHovering = false
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Text("Plus").fontWeight(.medium)
-            Text(language.text("基准", "Base"))
-                .font(.system(size: 9)).foregroundStyle(theme.accent.opacity(0.85))
-                .padding(.horizontal, 5).padding(.vertical, 2)
-                .background(theme.accent.opacity(0.09), in: RoundedRectangle(cornerRadius: 3))
-            Spacer(minLength: 8)
-            Button {
-                saved = false
-                isEditing = true
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: saved ? "checkmark" : "pencil")
-                        .font(.system(size: 10)).foregroundStyle(theme.accent)
-                        .opacity(saved || isHovering || isEditing ? 1 : 0)
-                    Text(service.configuration?.subscriptionCredits(for: "plus")
-                        .map { "≈ " + CodexSubscriptionEstimatesCard.number($0) } ?? "—")
-                        .monospacedDigit()
-                        .foregroundStyle(isHovering || isEditing ? theme.accent : .white.opacity(0.9))
-                }
-                .frame(minHeight: 24).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .onHover { isHovering = $0 }
-            .help(language.text("修改 Plus 基准额度", "Edit the Plus baseline"))
-            .accessibilityLabel(language.text("修改 Plus 基准额度", "Edit the Plus baseline"))
-            .accessibilityIdentifier("edit-plus-credits")
-            .background(IslandPopoverAnchor(isPresented: $isEditing) {
-                CodexPlusCreditPopover(service: service, language: language, theme: theme,
-                    onCancel: { isEditing = false }, onSave: {
-                        isEditing = false
-                        saved = true
-                    })
-            })
-        }
-        .task(id: saved) {
-            guard saved else { return }
-            do { try await Task.sleep(nanoseconds: 2_000_000_000) } catch { return }
-            saved = false
-        }
-    }
-}
-
-struct CodexPlusCreditPopover: View {
-    @ObservedObject var service: CodexConfigurationService
-    let language: IslandInterfaceLanguage
-    let theme: IslandColorTheme
-    let onCancel: () -> Void
-    let onSave: () -> Void
-    @State private var draft: String
-    @State private var saveError: String?
-    @FocusState private var inputFocused: Bool
-
-    init(service: CodexConfigurationService, language: IslandInterfaceLanguage, theme: IslandColorTheme,
-         initialDraft: String? = nil, onCancel: @escaping () -> Void, onSave: @escaping () -> Void) {
-        self.service = service
-        self.language = language
-        self.theme = theme
-        self.onCancel = onCancel
-        self.onSave = onSave
-        _draft = State(initialValue: initialDraft ?? service.configuration?.subscriptionCredits(for: "plus").map(Self.format) ?? "")
-    }
-
-    private var parsedCredits: Double? { Double(draft.trimmingCharacters(in: .whitespacesAndNewlines)) }
-    private var hasChanges: Bool { parsedCredits != service.configuration?.subscriptionCredits(for: "plus") }
-    private var validCredits: Double? {
-        guard let credits = parsedCredits, credits.isFinite, credits > 0,
-              (service.configuration?.subscriptionMultipliers ?? [:]).values.allSatisfy({
-                  (credits * $0).isFinite && credits * $0 > 0
-              }) else { return nil }
-        return credits
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text(language.text("Plus 基准额度", "Plus baseline"))
-                    .font(.system(size: 13, weight: .semibold))
-                Spacer()
-                Button(action: onCancel) {
-                    Image(systemName: "xmark").font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.5)).frame(width: 22, height: 22)
-                        .background(.white.opacity(0.06), in: Circle())
-                }
-                .buttonStyle(.plain)
-                .help(language.text("取消 · Esc", "Cancel · Esc"))
-                .accessibilityLabel(language.text("取消编辑", "Cancel editing"))
-                .accessibilityIdentifier("cancel-plus-credits")
-            }
-            HStack(spacing: 8) {
-                TextField(language.text("额度", "Credits"), text: $draft)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 20, weight: .medium)).monospacedDigit()
-                    .focused($inputFocused)
-                    .accessibilityLabel(language.text("Plus 额度基准", "Plus credit baseline"))
-                    .accessibilityIdentifier("plus-credit-baseline")
-                    .onSubmit(save)
-                    .onChange(of: draft) { _ in saveError = nil }
-                Text("credits").font(.system(size: 11)).foregroundStyle(.white.opacity(0.4))
-            }
-            .padding(.horizontal, 12).padding(.vertical, 10)
-            .background(.black.opacity(0.25), in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8)
-                .stroke(saveError != nil ? Color.orange.opacity(0.7) : theme.accent.opacity(inputFocused ? 0.65 : 0.2), lineWidth: 1))
-
-            VStack(spacing: 9) {
-                HStack {
-                    Text(language.text("Pro 同步预览", "Pro allowance preview"))
-                    Spacer()
-                    Text(language.text("尚未保存", "Not saved"))
-                }
-                .font(.system(size: 10)).foregroundStyle(.white.opacity(0.4))
-                ForEach([CodexSubscriptionPlan.prolite, .pro, .promax], id: \.rawValue) { plan in
-                    HStack {
-                        Text(plan.displayName).foregroundStyle(.white.opacity(0.65))
-                        Spacer()
-                        Text(previewCredits(for: plan.rawValue)).monospacedDigit()
-                    }
-                }
-            }
-            .padding(10)
-            .background(.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 7))
-
-            if let saveError {
-                Label(saveError, systemImage: "exclamationmark.circle")
-                    .font(.system(size: 10)).foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            HStack {
-                Text(language.text("仅用于估算，非官方余额", "Estimates only, not official balances"))
-                    .font(.system(size: 10)).foregroundStyle(.white.opacity(0.4))
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 8)
-                if hasChanges {
-                    Button(action: save) {
-                        Text(language.text("保存 ↵", "Save ↵")).fontWeight(.medium)
-                            .foregroundStyle(Color.black.opacity(0.85))
-                            .padding(.horizontal, 12).padding(.vertical, 7)
-                            .background(theme.accent, in: RoundedRectangle(cornerRadius: 6))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("save-plus-credits")
-                }
-            }
-            .frame(minHeight: 28)
-        }
-        .font(.system(size: 11)).foregroundStyle(.white.opacity(0.85))
-        .padding(16).frame(width: 320)
-        .background(Color(nsColor: NSColor(calibratedWhite: 0.065, alpha: 1)))
-        .onExitCommand(perform: onCancel)
-        .onAppear { inputFocused = true }
-    }
-
-    private func previewCredits(for plan: String) -> String {
-        guard let credits = validCredits,
-              let multiplier = service.configuration?.subscriptionMultipliers?[plan] else { return "—" }
-        return "≈ " + CodexSubscriptionEstimatesCard.number(credits * multiplier)
-    }
-
-    private func save() {
-        guard hasChanges else { onCancel(); return }
-        guard let credits = validCredits else {
-            saveError = language.text("请输入大于 0 且未超出计算范围的额度", "Enter a positive amount within the supported range")
-            return
-        }
-        do {
-            try service.setPlusCredits(credits)
-            onSave()
-        } catch CodexConfigurationService.EditError.unavailable {
-            saveError = language.text("配置不可用，暂时无法保存", "Configuration unavailable; unable to save")
-        } catch {
-            saveError = language.text("保存失败：", "Save failed: ") + error.localizedDescription
-        }
-    }
-
-    private static func format(_ value: Double) -> String {
-        let text = String(value)
-        return text.hasSuffix(".0") ? String(text.dropLast(2)) : text
+        return value.map { String(format: "%.1f", $0) }
     }
 }

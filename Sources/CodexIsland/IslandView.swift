@@ -1,14 +1,16 @@
 import AppKit
 import SwiftUI
 
-private func localizedCredits(_ text: String, language: IslandInterfaceLanguage) -> String {
-    text.replacingOccurrences(of: "credits", with: language.text("额度点", "credits"))
-}
-
 enum IslandLayout {
     static let compactMinimumWidth: CGFloat = 300
-    static let compactExtraWidth: CGFloat = 115
-    static let compactFallbackWidth: CGFloat = 160
+    static let compactQuotaMaxDiameter: CGFloat = 28
+    static let compactQuotaLabelDiameter: CGFloat = 27
+    static let compactQuotaSpacing: CGFloat = 5
+    static let compactSideInset: CGFloat = 8
+    private static let compactExtraWidth = 2 * (
+        compactQuotaMaxDiameter * 2 + compactQuotaSpacing + compactSideInset + 2
+    )
+    static let compactFallbackWidth: CGFloat = 170
     static let compactFallbackHeight: CGFloat = 32
     static let expandedWidth: CGFloat = 500
     static let contentHorizontalInset: CGFloat = 14
@@ -18,6 +20,7 @@ enum IslandLayout {
     static let hourlyActivityChartBarSpacing: CGFloat = 1.5
     static let activityIndicatorSlotWidth: CGFloat = 10
     static let threadSourceColumnWidth: CGFloat = 28
+    static let threadTokenColumnWidth: CGFloat = 46
     static let threadTrailingColumnWidth: CGFloat = 70
     static let compactThreadTrailingColumnWidth: CGFloat = 46
     static let compactTokenEffectWidth: CGFloat = 9.5
@@ -27,14 +30,29 @@ enum IslandLayout {
     static let headerTooltipTopGap: CGFloat = 2
     static let recentConversationsHeight = conversationRowHeight
         * CGFloat(CodexDisplayPolicy.recentThreadLimit)
-    static let expandedMetricsHeight: CGFloat = 210
+    static let accountRowHeight: CGFloat = 80
+    static let accountIdentityWidth: CGFloat = 178
+    static let accountAvatarSize: CGFloat = 44
+    static let activityChartHeaderHeight: CGFloat = 28
+    static let activityChartPlotHeight: CGFloat = 82
+    static let activityChartAxisHeight: CGFloat = 17
+    static let activityChartVerticalInset: CGFloat = 1
     static let expandedSeparatorHeight: CGFloat = 1
     static let expandedBottomPadding: CGFloat = 14
     static let settingsRowHeight: CGFloat = 46
     static let settingsRowSpacing: CGFloat = 6
-    // All expanded pages share the dashboard's height and outer shape.
-    static let expandedBodyHeight: CGFloat = expandedMetricsHeight + recentConversationsHeight
-        + expandedSeparatorHeight * 2 + expandedBottomPadding
+    private static let expandedDetailHeight: CGFloat = 310
+
+    static func expandedBodyHeight(
+        for page: IslandPage, isActivityChartExpanded: Bool
+    ) -> CGFloat {
+        guard page == .dashboard else { return expandedDetailHeight }
+        let chartHeader = activityChartHeaderHeight + activityChartVerticalInset * 2
+        let chartPlot = activityChartPlotHeight + activityChartAxisHeight
+        let chart = chartHeader + (isActivityChartExpanded ? chartPlot : 0)
+        return accountRowHeight * 2 + chart + recentConversationsHeight
+            + expandedSeparatorHeight * 4 + expandedBottomPadding
+    }
 
     static func compactWidth(forNotchWidth notchWidth: CGFloat) -> CGFloat {
         max(compactMinimumWidth, notchWidth + compactExtraWidth)
@@ -44,12 +62,17 @@ enum IslandLayout {
         topRegionHeight > 0 ? topRegionHeight : compactFallbackHeight
     }
 
+    static func compactQuotaDiameter(height: CGFloat, availableWidth: CGFloat = .infinity) -> CGFloat {
+        let verticalInset: CGFloat = height < 24 ? 1 : 3
+        return max(0, min(compactQuotaMaxDiameter, height - verticalInset, (availableWidth - compactQuotaSpacing) / 2))
+    }
+
     static func expandedHeaderHeight(forTopRegionHeight topRegionHeight: CGFloat) -> CGFloat {
         topRegionHeight > 0 ? topRegionHeight : compactFallbackHeight
     }
 }
 
-private func quotaRemainingColor(
+func quotaRemainingColor(
     _ remainingPercent: Double?,
     unavailableColor: Color
 ) -> Color {
@@ -61,7 +84,7 @@ private func quotaRemainingColor(
     }
 }
 
-private enum IslandTypography {
+enum IslandTypography {
     /// The former task-title size is now the readability floor for UI copy.
     static let body: CGFloat = 11.5
     static let emphasized: CGFloat = 12.5
@@ -71,7 +94,7 @@ private enum IslandTypography {
 }
 
 private enum IslandCoordinateSpace {
-    static let name = "codex-island"
+    static let name = "x-island"
 }
 
 enum IslandHeaderAction: Sendable {
@@ -79,21 +102,6 @@ enum IslandHeaderAction: Sendable {
     case screenshot
     case modelInformation
     case quit
-}
-
-extension CreditChartLegendKind {
-    func title(for language: IslandInterfaceLanguage) -> String {
-        self == .standard ? language.text("标准", "Standard")
-            : language.text("实际", "Actual")
-    }
-
-    func explanation(for language: IslandInterfaceLanguage) -> String {
-        self == .standard
-            ? language.text("标准按各次本机调用的模型与 Standard 费率估算订阅内用量。实际减去标准就是 Fast 或 Ultrafast 增加的用量。",
-                            "Standard estimates included subscription usage at each local call's Standard rate. The difference from Actual is the extra usage from Fast or Ultrafast.")
-            : language.text("实际按各次本机调用的模型与速度档位估算订阅内用量。两项同时显示时，实心为标准，空心轮廓为实际总量。",
-                            "Actual estimates included subscription usage at each local call's recorded speed. The solid bar shows Standard and the outline shows Actual when both are visible.")
-    }
 }
 
 private func activityIndicatorOffset(
@@ -118,6 +126,10 @@ private struct IslandTokenConsumptionEffectEnabledKey: EnvironmentKey {
     static let defaultValue = true
 }
 
+private struct IslandContextPointerKey: EnvironmentKey {
+    static let defaultValue: CGPoint? = nil
+}
+
 private struct IslandInterfaceLanguageKey: EnvironmentKey {
     static let defaultValue = IslandInterfaceLanguage.english
 }
@@ -135,6 +147,11 @@ private extension EnvironmentValues {
     var islandTokenConsumptionEffectEnabled: Bool {
         get { self[IslandTokenConsumptionEffectEnabledKey.self] }
         set { self[IslandTokenConsumptionEffectEnabledKey.self] = newValue }
+    }
+
+    var islandContextPointer: CGPoint? {
+        get { self[IslandContextPointerKey.self] }
+        set { self[IslandContextPointerKey.self] = newValue }
     }
 
     var islandInterfaceLanguage: IslandInterfaceLanguage {
@@ -161,14 +178,12 @@ private extension IslandPopoverContent {
                 for: usage,
                 language: language
             )
-        case .context: return ContextWindowPopover.size
+        case .context, .agyContext: return ContextWindowPopover.size
         case .reset(let summary):
             return ResetExpirationPopover.size(
                 for: summary,
                 language: language
             )
-        case .chartLegend(let kind):
-            return CreditChartLegendPopover.size(for: kind, language: language)
         }
     }
 }
@@ -295,56 +310,6 @@ private func islandCursorTooltipPlacement(
     )
 }
 
-private func islandChartLegendPopoverPlacement(
-    pointer: CGPoint,
-    popoverSize: CGSize,
-    canvasSize: CGSize,
-    displayScale: CGFloat,
-    margin: CGFloat = 7,
-    cursorGap: CGFloat = 6
-) -> IslandPopoverPlacement {
-    guard canvasSize.width > 0, canvasSize.height > 0 else {
-        return IslandPopoverPlacement(center: pointer, scale: 1)
-    }
-
-    let cursor = NSCursor.current
-    let cursorSize = cursor.image.size
-    let hotSpot = cursor.hotSpot
-    let cursorTop = pointer.y - min(max(0, hotSpot.y), cursorSize.height)
-    let cursorBottom = cursorTop + max(0, cursorSize.height)
-    let belowCenter = cursorBottom + cursorGap + popoverSize.height / 2
-    let aboveCenter = cursorTop - cursorGap - popoverSize.height / 2
-    let canFitBelow = belowCenter + popoverSize.height / 2
-        <= canvasSize.height - margin
-    let desiredY = canFitBelow ? belowCenter : aboveCenter
-
-    func clamp(_ value: CGFloat, lower: CGFloat, upper: CGFloat) -> CGFloat {
-        guard lower <= upper else { return (lower + upper) / 2 }
-        return min(upper, max(lower, value))
-    }
-
-    let center = CGPoint(
-        x: clamp(
-            pointer.x,
-            lower: margin + popoverSize.width / 2,
-            upper: canvasSize.width - margin - popoverSize.width / 2
-        ),
-        y: clamp(
-            desiredY,
-            lower: margin + popoverSize.height / 2,
-            upper: canvasSize.height - margin - popoverSize.height / 2
-        )
-    )
-    let scale = max(1, displayScale)
-    return IslandPopoverPlacement(
-        center: CGPoint(
-            x: (center.x * scale).rounded() / scale,
-            y: (center.y * scale).rounded() / scale
-        ),
-        scale: 1
-    )
-}
-
 private func islandDefaultTokenPopoverPointer(rank: Int, canvasSize: CGSize) -> CGPoint {
     let rowsTop = canvasSize.height
         - IslandLayout.expandedBottomPadding
@@ -377,18 +342,6 @@ private func islandDefaultResetPopoverPointer(
         y: IslandLayout.expandedHeaderHeight(
             forTopRegionHeight: topRegionHeight
         ) + 63
-    )
-}
-
-private func islandDefaultChartLegendPopoverPointer(
-    topRegionHeight: CGFloat,
-    canvasSize: CGSize
-) -> CGPoint {
-    CGPoint(
-        x: canvasSize.width * 0.69,
-        y: IslandLayout.expandedHeaderHeight(
-            forTopRegionHeight: topRegionHeight
-        ) + 105
     )
 }
 
@@ -429,6 +382,7 @@ struct IslandView: View {
     @ObservedObject var displaySelection: IslandDisplaySelectionModel
     @ObservedObject var configurationService: CodexConfigurationService
     @ObservedObject var navigation: IslandNavigation
+    @StateObject private var agyUsage = AgyUsageMonitor()
     @Environment(\.displayScale) private var displayScale
     @AppStorage("codexIsland.statusAnimationsEnabled")
     private var statusAnimationsEnabled = true
@@ -457,8 +411,13 @@ struct IslandView: View {
     private let previewDisplayPickerPresentation: Bool?
     private let previewLanguagePreference: IslandLanguagePreference?
     private let previewColorTheme: IslandColorTheme?
+    private let previewAgyUsage: AgyUsageState?
+    private let previewAgyLocalUsage: AgyLocalUsage?
+    private let previewAgySessions: [AgyActivity.Session]
     private let onCopyScreenshot: () -> Bool
+    private let readContextPointer: () -> CGPoint?
     private let usesTimelineUpdates: Bool
+    @State private var contextPointer: CGPoint?
 
     init(
         viewModel: CodexStatusViewModel,
@@ -469,7 +428,6 @@ struct IslandView: View {
         initialHoveredTokenThreadID: String? = nil,
         initialHoveredContextThreadID: String? = nil,
         initialResetSummaryHover: Bool = false,
-        initialHoveredChartLegend: CreditChartLegendKind? = nil,
         initialIslandSettingsPresented: Bool = false,
         previewDisplayPickerPresentation: Bool? = nil,
         initialHoveredHeaderAction: IslandHeaderAction? = nil,
@@ -477,8 +435,12 @@ struct IslandView: View {
         initialTokenChartRange: TokenChartRange = .days30,
         previewLanguagePreference: IslandLanguagePreference? = nil,
         previewColorTheme: IslandColorTheme? = nil,
+        previewAgyUsage: AgyUsageState? = nil,
+        previewAgyLocalUsage: AgyLocalUsage? = nil,
+        previewAgySessions: [AgyActivity.Session] = [],
         launchAtLoginBackend: LaunchAtLoginBackend = .live,
         onCopyScreenshot: @escaping () -> Bool = { false },
+        readContextPointer: @escaping () -> CGPoint? = { nil },
         usesTimelineUpdates: Bool = true
     ) {
         self.viewModel = viewModel
@@ -500,7 +462,11 @@ struct IslandView: View {
         )
         self.previewLanguagePreference = previewLanguagePreference
         self.previewColorTheme = previewColorTheme
+        self.previewAgyUsage = previewAgyUsage
+        self.previewAgyLocalUsage = previewAgyLocalUsage
+        self.previewAgySessions = previewAgySessions
         self.onCopyScreenshot = onCopyScreenshot
+        self.readContextPointer = readContextPointer
         self.usesTimelineUpdates = usesTimelineUpdates
         _launchAtLoginSetting = State(
             initialValue: LaunchAtLoginSettingModel(
@@ -508,26 +474,27 @@ struct IslandView: View {
             )
         )
 
-        let visibleThreads = CodexDisplayPolicy.visibleRecentThreads(
-            from: viewModel.snapshot.recentThreads
-        )
+        let visibleConversations = DashboardConversation.ordered(
+            codex: viewModel.snapshot.recentThreads, agy: previewAgyLocalUsage?.sessions ?? [:], runningAgy: previewAgySessions
+        ).prefix(CodexDisplayPolicy.recentThreadLimit)
+        let visibleThreads = visibleConversations.map(\.codexThread)
         if let threadID = initialHoveredContextThreadID,
-           let rank = visibleThreads.firstIndex(where: {
-               $0.id == threadID
+           let rank = visibleConversations.firstIndex(where: {
+               $0.id == threadID || $0.codexThread?.id == threadID
            }) {
-            self.initialPopover = IslandPopoverPresentation(
-                content: .context(
-                    threadID: threadID,
-                    rank: rank,
-                    usage: visibleThreads[rank].tokenUsage
-                ),
-                pointer: nil
-            )
+            let content: IslandPopoverContent
+            switch visibleConversations[rank] {
+            case .codex(let thread):
+                content = .context(threadID: thread.id, rank: rank, usage: thread.tokenUsage)
+            case .agy(let id, let details, _):
+                content = .agyContext(sessionID: id, rank: rank, usage: details?.contextWindow)
+            }
+            self.initialPopover = IslandPopoverPresentation(content: content, pointer: nil)
         } else if let threadID = initialHoveredTokenThreadID,
            let rank = visibleThreads.firstIndex(where: {
-               $0.id == threadID
+               $0?.id == threadID
            }),
-           let usage = visibleThreads[rank].tokenUsage {
+           let usage = visibleThreads[rank]?.tokenUsage {
             self.initialPopover = IslandPopoverPresentation(
                 content: .token(threadID: threadID, rank: rank, usage: usage),
                 pointer: nil
@@ -536,11 +503,6 @@ struct IslandView: View {
                   let summary = viewModel.snapshot.resetCredits {
             self.initialPopover = IslandPopoverPresentation(
                 content: .reset(summary),
-                pointer: nil
-            )
-        } else if let initialHoveredChartLegend {
-            self.initialPopover = IslandPopoverPresentation(
-                content: .chartLegend(initialHoveredChartLegend),
                 pointer: nil
             )
         } else {
@@ -559,6 +521,7 @@ struct IslandView: View {
 
                 if viewModel.isExpanded {
                     expandedContent
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                         .transition(
                             usesTimelineUpdates
                                 ? .opacity.animation(
@@ -588,6 +551,7 @@ struct IslandView: View {
             )
             .environment(\.islandInterfaceLanguage, interfaceLanguage)
             .environment(\.islandColorTheme, selectedColorTheme)
+            .environment(\.islandContextPointer, contextPointer)
             .coordinateSpace(name: IslandCoordinateSpace.name)
             .clipShape(islandShape)
             .contentShape(islandShape)
@@ -615,10 +579,72 @@ struct IslandView: View {
         .onChange(of: viewModel.snapshot.recentThreads) { threads in
             handleThreadStateChanges(threads)
         }
-        .onChange(of: viewModel.snapshot) { snapshot in
-            if let activePopover, activePopover.content.resolved(in: snapshot) == nil {
+        .onChange(of: viewModel.snapshot) { _ in
+            if let activePopover, resolvePopover(activePopover.content) == nil {
                 hidePopover()
             }
+        }
+        .onChange(of: dashboardConversations.map(\.id)) { _ in
+            if let activePopover, resolvePopover(activePopover.content) == nil {
+                hidePopover()
+            }
+        }
+        .task {
+            guard usesTimelineUpdates else { return }
+            await agyUsage.poll()
+        }
+        .task {
+            guard usesTimelineUpdates else { return }
+            await agyUsage.pollActivity()
+        }
+        .task(id: agyLocalUsageScope, priority: .utility) {
+            guard usesTimelineUpdates else { return }
+            await agyUsage.pollLocalUsage(scope: agyLocalUsageScope)
+        }
+        .task(id: tracksContextPointer) {
+            await pollContextPointer()
+        }
+        .task(id: viewModel.isExpanded) {
+            guard usesTimelineUpdates, viewModel.isExpanded else { return }
+            await agyUsage.refresh()
+        }
+    }
+
+    private var agyUsageState: AgyUsageState { previewAgyUsage ?? agyUsage.state }
+    private var agyLocalUsage: AgyLocalUsage { previewAgyLocalUsage ?? agyUsage.localUsage }
+    private var agySessions: [AgyActivity.Session] { usesTimelineUpdates ? agyUsage.runningSessions : previewAgySessions }
+    private var tracksContextPointer: Bool {
+        usesTimelineUpdates && viewModel.isExpanded && navigation.page == .dashboard
+    }
+    private var agyLocalUsageScope: AgyLocalUsageReader.Scope {
+        guard viewModel.isExpanded, navigation.page == .dashboard else { return .today }
+        return navigation.isActivityChartExpanded ? .history : .recentSessions
+    }
+    private var dashboardConversations: [DashboardConversation] {
+        DashboardConversation.ordered(codex: viewModel.snapshot.recentThreads,
+                                      agy: agyLocalUsage.sessions, runningAgy: agySessions)
+    }
+
+    private func pollContextPointer() async {
+        guard tracksContextPointer else {
+            contextPointer = nil
+            return
+        }
+        // The dashboard panel does not take keyboard focus. Read its pointer
+        // position while open so hover works even without window mouse events.
+        while !Task.isCancelled {
+            let point = readContextPointer()
+            if contextPointer != point { contextPointer = point }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
+    private func resolvePopover(_ content: IslandPopoverContent) -> IslandPopoverContent? {
+        let conversations = dashboardConversations
+        return content.resolved(in: viewModel.snapshot, dashboardThreads: conversations.map(\.codexThread)) { rank in
+            guard conversations.indices.contains(rank),
+                  case .agy(let id, let details, _) = conversations[rank] else { return nil }
+            return (id, details?.contextWindow)
         }
     }
 
@@ -662,7 +688,7 @@ struct IslandView: View {
     private func islandPopoverLayer(canvasSize: CGSize) -> some View {
         GeometryReader { _ in
             if let displayedPopover = activePopover ?? initialPopover,
-               let content = displayedPopover.content.resolved(in: viewModel.snapshot) {
+               let content = resolvePopover(displayedPopover.content) {
                 let pointer = displayedPopover.pointer
                     ?? defaultPopoverPointer(
                         for: content,
@@ -671,11 +697,11 @@ struct IslandView: View {
                 let popoverSize = content.size(
                     for: interfaceLanguage
                 )
-                let placement = popoverPlacement(
-                    for: content,
+                let placement = islandPopoverPlacement(
                     pointer: pointer,
                     popoverSize: popoverSize,
-                    canvasSize: canvasSize
+                    canvasSize: canvasSize,
+                    displayScale: displayScale
                 )
 
                 popoverView(for: content)
@@ -685,28 +711,6 @@ struct IslandView: View {
             }
         }
         .allowsHitTesting(false)
-    }
-
-    private func popoverPlacement(
-        for content: IslandPopoverContent,
-        pointer: CGPoint,
-        popoverSize: CGSize,
-        canvasSize: CGSize
-    ) -> IslandPopoverPlacement {
-        if case .chartLegend = content {
-            return islandChartLegendPopoverPlacement(
-                pointer: pointer,
-                popoverSize: popoverSize,
-                canvasSize: canvasSize,
-                displayScale: displayScale
-            )
-        }
-        return islandPopoverPlacement(
-            pointer: pointer,
-            popoverSize: popoverSize,
-            canvasSize: canvasSize,
-            displayScale: displayScale
-        )
     }
 
     private func headerTooltipLayer(canvasSize: CGSize) -> some View {
@@ -744,13 +748,13 @@ struct IslandView: View {
     private func headerTooltipText(for action: IslandHeaderAction) -> String {
         switch action {
         case .islandSettings:
-            return interfaceLanguage.text("灵动岛设置", "Island settings")
+            return interfaceLanguage.text("x-island 设置", "x-island settings")
         case .screenshot:
             return interfaceLanguage.text("截图并复制", "Copy screenshot")
         case .modelInformation:
-            return interfaceLanguage.text("模型评分及额度信息", "Model scores & credits")
+            return interfaceLanguage.text("模型评分与价格", "Model scores & prices")
         case .quit:
-            return interfaceLanguage.text("退出应用", "Quit app")
+            return interfaceLanguage.text("退出 x-island", "Quit x-island")
         }
     }
 
@@ -803,11 +807,11 @@ struct IslandView: View {
         case .token(_, _, let usage):
             TokenUsageDetailPopover(usage: usage)
         case .context(_, _, let usage):
-            ContextWindowPopover(usage: usage)
+            ContextWindowPopover(usage: usage?.contextWindow)
+        case .agyContext(_, _, let usage):
+            ContextWindowPopover(usage: usage, showsLastCall: true)
         case .reset(let summary):
             ResetExpirationPopover(summary: summary)
-        case .chartLegend(let kind):
-            CreditChartLegendPopover(kind: kind)
         }
     }
 
@@ -821,7 +825,7 @@ struct IslandView: View {
                 rank: rank,
                 canvasSize: canvasSize
             )
-        case .context(_, let rank, _):
+        case .context(_, let rank, _), .agyContext(_, let rank, _):
             return islandDefaultContextPopoverPointer(
                 rank: rank,
                 canvasSize: canvasSize
@@ -831,44 +835,42 @@ struct IslandView: View {
                 topRegionHeight: displayGeometry.topRegionHeight,
                 canvasSize: canvasSize
             )
-        case .chartLegend:
-            return islandDefaultChartLegendPopoverPointer(
-                topRegionHeight: displayGeometry.topRegionHeight,
-                canvasSize: canvasSize
-            )
         }
     }
 
-    @ViewBuilder
     private var compactContent: some View {
-        if displayGeometry.hasNotch {
-            GeometryReader { proxy in
+        GeometryReader { proxy in
+            if displayGeometry.hasNotch {
                 let notchWidth = min(displayGeometry.notchWidth, proxy.size.width)
                 let sideWidth = max(0, (proxy.size.width - notchWidth) / 2)
+                let diameter = IslandLayout.compactQuotaDiameter(
+                    height: proxy.size.height, availableWidth: sideWidth - IslandLayout.compactSideInset
+                )
 
                 HStack(spacing: 0) {
                     compactIdentity(showsTokenConsumption: true)
-                        .padding(.leading, 7)
+                        .padding(.leading, IslandLayout.compactSideInset)
                         .frame(width: sideWidth, alignment: .leading)
                         .clipped()
 
                     Color.clear
                         .frame(width: notchWidth)
 
-                    compactQuota
-                        .padding(.trailing, 7)
+                    compactQuota(diameter: diameter)
+                        .padding(.trailing, IslandLayout.compactSideInset)
                         .frame(width: sideWidth, alignment: .trailing)
                         .clipped()
                 }
                 .frame(width: proxy.size.width, height: proxy.size.height)
+            } else {
+                HStack(spacing: 8) {
+                    compactIdentity(showsTokenConsumption: false)
+                    Spacer(minLength: 12)
+                    compactQuota(diameter: IslandLayout.compactQuotaDiameter(height: proxy.size.height))
+                }
+                .padding(.horizontal, 12)
+                .frame(width: proxy.size.width, height: proxy.size.height)
             }
-        } else {
-            HStack(spacing: 8) {
-                compactIdentity(showsTokenConsumption: false)
-                Spacer(minLength: 12)
-                compactQuota
-            }
-            .padding(.horizontal, 12)
         }
     }
 
@@ -877,7 +879,7 @@ struct IslandView: View {
             PulsingStatusDot(
                 color: sessionActivityColor,
                 size: 6,
-                isPulsing: viewModel.snapshot.hasRunningSession,
+                isPulsing: hasRunningSession,
                 shadowRadius: 3
             )
 
@@ -911,27 +913,19 @@ struct IslandView: View {
         .accessibilityLabel(compactActivityAccessibilityLabel)
     }
 
-    private var compactQuota: some View {
-        HStack(spacing: 4) {
+    private func compactQuota(diameter: CGFloat) -> some View {
+        let gpt = viewModel.snapshot.rateLimit?.primary?.remainingPercent
+        let gemini = agyUsageState.weeklyFraction
+        return HStack(spacing: IslandLayout.compactQuotaSpacing) {
             CompactQuotaRing(
-                fraction: compactQuotaFraction,
-                color: compactQuotaColor
+                provider: .gpt, remainingFraction: gpt.map { $0 / 100 }, diameter: diameter,
+                language: interfaceLanguage
             )
-
-            Text(compactQuotaText)
-                .font(.system(size: IslandTypography.body, weight: .semibold, design: .monospaced))
-                .monospacedDigit()
-                .foregroundStyle(.white.opacity(0.90))
-                .lineLimit(1)
-                .offset(y: 0.5)
+            CompactQuotaRing(
+                provider: .gemini, remainingFraction: gemini, diameter: diameter,
+                language: interfaceLanguage
+            )
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(
-            interfaceLanguage.text(
-                "主额度剩余 \(compactQuotaText)",
-                "Primary limit remaining \(compactQuotaText)"
-            )
-        )
     }
 
     @ViewBuilder
@@ -981,7 +975,7 @@ struct IslandView: View {
                                                theme: selectedColorTheme, onBack: navigation.back)
             case .dashboard:
                 dashboardContent
-                    .frame(maxHeight: .infinity)
+                    .frame(maxHeight: .infinity, alignment: .top)
                     .transition(
                         .move(edge: .leading)
                         .combined(with: .opacity)
@@ -1011,7 +1005,6 @@ struct IslandView: View {
 
             VStack(spacing: 0) {
                 metrics
-                    .frame(maxHeight: .infinity)
 
                 Hairline()
                     .padding(.horizontal, IslandLayout.contentHorizontalInset)
@@ -1021,8 +1014,10 @@ struct IslandView: View {
                         height: IslandLayout.recentConversationsHeight,
                         alignment: .topLeading
                     )
+                    .clipped()
                     .padding(.horizontal, IslandLayout.contentHorizontalInset)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
     }
 
@@ -1151,7 +1146,7 @@ struct IslandView: View {
             handleHeaderActionHover(.islandSettings, phase: phase)
         }
         .accessibilityLabel(
-            interfaceLanguage.text("打开灵动岛设置", "Open Island settings")
+            interfaceLanguage.text("打开 x-island 设置", "Open x-island settings")
         )
         .accessibilityAddTraits(
             isIslandSettingsPresented ? .isSelected : []
@@ -1255,7 +1250,7 @@ struct IslandView: View {
             handleHeaderActionHover(.modelInformation, phase: phase)
         }
         .accessibilityLabel(
-            interfaceLanguage.text("模型评分及额度信息", "Model scores & credits")
+            interfaceLanguage.text("模型评分与价格", "Model scores & prices")
         )
         .accessibilityIdentifier("model-information")
         .accessibilityAddTraits(navigation.page.isModelInformationPage ? .isSelected : [])
@@ -1295,7 +1290,7 @@ struct IslandView: View {
             handleHeaderActionHover(.quit, phase: phase)
         }
         .accessibilityLabel(
-            interfaceLanguage.text("退出 Codex Island", "Quit Codex Island")
+            interfaceLanguage.text("退出 x-island", "Quit x-island")
         )
     }
 
@@ -1338,12 +1333,12 @@ struct IslandView: View {
             PulsingStatusDot(
                 color: sessionActivityColor,
                 size: 7,
-                isPulsing: viewModel.snapshot.hasRunningSession,
+                isPulsing: hasRunningSession,
                 shadowRadius: 4
             )
 
             headerTokenMetric(
-                value: compactTodayTokenText,
+                value: headerTodayTokenText,
                 label: interfaceLanguage.text("今日", "DAY")
             )
 
@@ -1386,20 +1381,20 @@ struct IslandView: View {
             todayTokens: viewModel.snapshot.todayThreadTokens,
             hourlyUsage: viewModel.snapshot.hourlyThreadTokens,
             dailyUsage: viewModel.snapshot.dailyThreadTokens,
-            chartCreditTotals: viewModel.snapshot.chartCreditTotals,
-            window: viewModel.snapshot.rateLimit?.primary,
+            limits: viewModel.snapshot.rateLimit,
             resetSummary: viewModel.snapshot.resetCredits,
             onResetHoverChange: { hovering, pointer in
                 updateResetHover(hovering: hovering, pointer: pointer)
             },
-            onLegendHoverChange: { kind, hovering, pointer in
-                updateChartLegendHover(
-                    kind: kind,
-                    hovering: hovering,
-                    pointer: pointer
-                )
-            },
             chartRange: $tokenChartRange,
+            isActivityChartExpanded: navigation.isActivityChartExpanded,
+            onToggleActivityChart: {
+                activePopover = nil
+                navigation.toggleActivityChart()
+            },
+            agyUsage: agyUsageState,
+            agyToday: agyLocalUsage.today,
+            agyHistory: agyLocalUsage.history,
             plan: CodexDisplayPolicy.subscriptionPlan(
                 accountPlanType: viewModel.snapshot.account.planType,
                 rateLimitPlanType: viewModel.snapshot.rateLimit?.planType
@@ -1409,19 +1404,19 @@ struct IslandView: View {
 
     @ViewBuilder
     private var recentConversations: some View {
-        let threads = CodexDisplayPolicy.visibleRecentThreads(
-            from: viewModel.snapshot.recentThreads
-        )
+        let conversations = dashboardConversations
+        let shown = usesTimelineUpdates ? conversations : Array(conversations.prefix(CodexDisplayPolicy.recentThreadLimit))
         let activityBucketCount = tokenChartRange == .hours48
-            ? viewModel.snapshot.hourlyThreadTokens.count
-            : CodexUsageTimeline.lastDaysIncludingToday(
-                from: viewModel.snapshot.usage.dailyUsageBuckets,
-                localDailyBuckets: viewModel.snapshot.dailyThreadTokens
-            ).count
-        let reasoningColumnWidth = ThreadConfigurationView.reasoningColumnWidth(
-            for: threads
-        )
-        if threads.isEmpty {
+            ? CodexDailyTokenUsageReader.recentHourCount
+            : CodexDailyTokenUsageReader.recentDayCount
+        let efforts = shown.compactMap { conversation -> String? in
+            switch conversation {
+            case .codex(let thread): return thread.reasoningEffort
+            case .agy(_, let details, let running): return AgyModelDisplay(running?.model ?? details?.model).effort
+            }
+        }
+        let reasoningColumnWidth = ThreadConfigurationView.reasoningColumnWidth(for: efforts)
+        if shown.isEmpty {
             GeometryReader { proxy in
                 let indicatorOffset = activityIndicatorOffset(
                     rowWidth: proxy.size.width,
@@ -1446,53 +1441,75 @@ struct IslandView: View {
             }
             .frame(height: IslandLayout.conversationRowHeight, alignment: .leading)
         } else {
-            VStack(spacing: 0) {
-                ForEach(Array(threads.enumerated()), id: \.element.id) { index, thread in
-                    ConversationRow(
-                        thread: thread,
-                        rank: index,
-                        activityBucketCount: activityBucketCount,
-                        reasoningColumnWidth: reasoningColumnWidth,
-                        onContextHover: { hovering, pointer in
-                            updateContextHover(
-                                thread: thread,
-                                rank: index,
-                                hovering: hovering,
-                                pointer: pointer
-                            )
-                        },
-                        onTokenHover: { hovering, pointer in
-                            updateTokenHover(
-                                thread: thread,
-                                rank: index,
-                                hovering: hovering,
-                                pointer: pointer
-                            )
-                        },
-                        onOpen: {
-                            CodexLauncher.openThread(threadID: thread.id)
-                        }
-                    )
-                        .frame(height: IslandLayout.conversationRowHeight)
-                }
+            let rows = conversationRows(conversations: shown, activityBucketCount: activityBucketCount,
+                                        reasoningColumnWidth: reasoningColumnWidth)
+            if shown.count > CodexDisplayPolicy.recentThreadLimit {
+                ScrollView { rows }
+            } else {
+                rows
             }
         }
     }
 
-    private var sessionActivityColor: Color {
-        viewModel.snapshot.hasRunningSession
-            ? .green
-            : .white.opacity(0.28)
+    private func conversationRows(
+        conversations: [DashboardConversation], activityBucketCount: Int, reasoningColumnWidth: CGFloat
+    ) -> some View {
+        VStack(spacing: 0) {
+            ForEach(Array(conversations.enumerated()), id: \.element.id) { index, conversation in
+                Group {
+                    switch conversation {
+                    case .codex(let thread):
+                        ConversationRow(
+                            thread: thread,
+                            rank: index,
+                            activityBucketCount: activityBucketCount,
+                            reasoningColumnWidth: reasoningColumnWidth,
+                            onContextHover: { hovering, pointer in
+                                updateContextHover(.context(threadID: thread.id, rank: index, usage: thread.tokenUsage),
+                                                   hovering: hovering, pointer: pointer)
+                            },
+                            onTokenHover: { hovering, pointer in
+                                updateTokenHover(thread: thread, rank: index, hovering: hovering, pointer: pointer)
+                            },
+                            onOpen: { CodexLauncher.openThread(threadID: thread.id) }
+                        )
+                    case .agy(let id, let details, let running):
+                        AgyConversationRow(
+                            details: details,
+                            running: running,
+                            activityBucketCount: activityBucketCount,
+                            reasoningColumnWidth: reasoningColumnWidth,
+                            onContextHover: { hovering, pointer in
+                                updateContextHover(.agyContext(sessionID: id, rank: index, usage: details?.contextWindow),
+                                                   hovering: hovering, pointer: pointer)
+                            }
+                        )
+                    }
+                }
+                .frame(height: IslandLayout.conversationRowHeight)
+            }
+        }
     }
 
-    private var compactTodayTokenText: String {
-        guard let tokens = viewModel.snapshot.todayThreadTokens else { return "--" }
-        return CodexDisplayPolicy.headerTokenCount(tokens)
+    private var hasRunningSession: Bool {
+        viewModel.snapshot.hasRunningSession || !agySessions.isEmpty
+    }
+
+    private var sessionActivityColor: Color {
+        hasRunningSession ? .green : .white.opacity(0.28)
+    }
+
+    private var todayTokens: Int64? {
+        CodexDisplayPolicy.combinedTodayTokens(codex: viewModel.snapshot.todayThreadTokens,
+                                              agy: agyLocalUsage.todayTokens)
+    }
+
+    private var headerTodayTokenText: String {
+        todayTokens.map(CodexDisplayPolicy.headerTokenCount) ?? "--"
     }
 
     private var compactIslandTodayTokenText: String {
-        guard let tokens = viewModel.snapshot.todayThreadTokens else { return "--" }
-        return menuBarTokenCount(tokens)
+        todayTokens.map(menuBarTokenCount) ?? "--"
     }
 
     private var headerLifetimeTokenText: String {
@@ -1518,7 +1535,7 @@ struct IslandView: View {
     }
 
     private var compactActivityAccessibilityLabel: String {
-        let state = viewModel.snapshot.hasRunningSession
+        let state = hasRunningSession
             ? interfaceLanguage.text(
                 "有会话正在运行",
                 "A session is running"
@@ -1527,7 +1544,7 @@ struct IslandView: View {
                 "当前没有运行中的会话",
                 "No sessions are currently running"
             )
-        guard let tokens = viewModel.snapshot.todayThreadTokens else {
+        guard let tokens = todayTokens else {
             return interfaceLanguage.text(
                 "\(state)，今日会话词元用量暂不可用",
                 "\(state). Today's session token usage is unavailable"
@@ -1540,26 +1557,6 @@ struct IslandView: View {
         return interfaceLanguage.text(
             "\(state)，今日会话词元用量 \(exactTokens)",
             "\(state). Today's session token usage is \(exactTokens)"
-        )
-    }
-
-    private var compactQuotaWindow: RateLimitWindow? {
-        viewModel.snapshot.rateLimit?.primary
-    }
-
-    private var compactQuotaText: String {
-        guard let remaining = compactQuotaWindow?.remainingPercent else { return "--" }
-        return "\(Int(remaining.rounded()))%"
-    }
-
-    private var compactQuotaFraction: CGFloat {
-        CGFloat((compactQuotaWindow?.remainingPercent ?? 0) / 100)
-    }
-
-    private var compactQuotaColor: Color {
-        quotaRemainingColor(
-            compactQuotaWindow?.remainingPercent,
-            unavailableColor: .white.opacity(0.28)
         )
     }
 
@@ -1583,24 +1580,13 @@ struct IslandView: View {
     }
 
     private func updateContextHover(
-        thread: ThreadSummary,
-        rank: Int,
+        _ content: IslandPopoverContent,
         hovering: Bool,
         pointer: CGPoint?
     ) {
         if hovering, let pointer {
-            showPopover(
-                IslandPopoverPresentation(
-                    content: .context(
-                        threadID: thread.id,
-                        rank: rank,
-                        usage: thread.tokenUsage
-                    ),
-                    pointer: pointer
-                )
-            )
-        } else if case .context(let threadID, _, _) = activePopover?.content,
-                  threadID == thread.id {
+            showPopover(IslandPopoverPresentation(content: content, pointer: pointer))
+        } else if activePopover?.content.identity == content.identity {
             hidePopover()
         }
     }
@@ -1617,24 +1603,6 @@ struct IslandView: View {
                 )
             )
         } else if case .reset = activePopover?.content {
-            hidePopover()
-        }
-    }
-
-    private func updateChartLegendHover(
-        kind: CreditChartLegendKind,
-        hovering: Bool,
-        pointer: CGPoint?
-    ) {
-        if hovering {
-            showPopover(
-                IslandPopoverPresentation(
-                    content: .chartLegend(kind),
-                    pointer: pointer
-                )
-            )
-        } else if case .chartLegend(let activeKind) = activePopover?.content,
-                  activeKind == kind {
             hidePopover()
         }
     }
@@ -1726,7 +1694,7 @@ private struct IslandSettingsPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: IslandLayout.settingsRowSpacing) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(language.text("灵动岛设置", "Island settings"))
+                Text(language.text("x-island 设置", "x-island settings"))
                     .font(.system(size: IslandTypography.emphasized, weight: .semibold, design: .rounded))
                     .foregroundStyle(.white.opacity(0.82))
 
@@ -2116,13 +2084,13 @@ private struct IslandDisplayPicker: View {
             .help(
                 language.text(
                     "选择灵动岛显示位置",
-                    "Choose which display hosts Codex Island"
+                    "Choose which display hosts x-island"
                 )
             )
             .accessibilityLabel(
                 language.text(
                     "灵动岛显示位置：\(selectedLabel)",
-                    "Codex Island display: \(selectedLabel)"
+                    "x-island display: \(selectedLabel)"
                 )
             )
         }
@@ -2589,12 +2557,7 @@ private struct ConversationRow: View {
                     alignment: .leading
                 )
 
-                ThreadSourceLabel(source: thread.clientSource)
-                    .frame(
-                        width: IslandLayout.threadSourceColumnWidth,
-                        height: proxy.size.height,
-                        alignment: .center
-                    )
+                ThreadProviderLogo(provider: .gpt)
 
                 HStack(spacing: 4) {
                     ThreadConfigurationView(
@@ -2646,12 +2609,9 @@ private struct ConversationRow: View {
     }
 
     private var conversationAccessibilityLabel: String {
-        let source = thread.clientSource.map {
-            language.text("，来源 \($0.displayLabel)", ", source \($0.displayLabel)")
-        } ?? ""
         return language.text(
-            "在 Codex 中打开会话：\(thread.title)\(source)",
-            "Open session in Codex: \(thread.title)\(source)"
+            "在 Codex 中打开会话：\(thread.title)",
+            "Open session in Codex: \(thread.title)"
         )
     }
 
@@ -2731,26 +2691,122 @@ private struct ConversationRow: View {
     }
 }
 
-private struct ThreadSourceLabel: View {
-    let source: ThreadClientSource?
+private struct AgyConversationRow: View {
+    let details: AgySessionDetails?
+    let running: AgyActivity.Session?
+    let activityBucketCount: Int
+    let reasoningColumnWidth: CGFloat
+    let onContextHover: (Bool, CGPoint?) -> Void
     @Environment(\.islandInterfaceLanguage) private var language
 
     var body: some View {
-        Text(source?.displayLabel ?? "")
-            .font(.system(size: IslandTypography.body, weight: .semibold, design: .monospaced))
-            .foregroundStyle(.white.opacity(0.34))
+        GeometryReader { proxy in
+            let density = ThreadConfigurationDensity(availableRowWidth: proxy.size.width)
+            let model = AgyModelDisplay(running?.model ?? details?.model)
+            HStack(spacing: 0) {
+                HStack(spacing: 5) {
+                    ThreadActivityIndicator(state: running == nil ? .idle : .running)
+                        .frame(width: IslandLayout.activityIndicatorSlotWidth)
+                        .offset(x: activityIndicatorOffset(rowWidth: proxy.size.width, bucketCount: activityBucketCount))
+
+                    Text(title)
+                        .foregroundStyle(.white.opacity(running == nil ? 0.60 : 0.76))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .help(title)
+                }
+                .padding(.trailing, 8)
+
+                ThreadProviderLogo(provider: .gemini)
+
+                HStack(spacing: 4) {
+                    HStack(spacing: ThreadConfigurationView.spacing) {
+                        ThreadContextWindowStatusView(
+                            usage: details?.contextWindow, showsLastCall: true, onHoverChange: onContextHover
+                        )
+
+                        Color.clear.frame(width: ThreadConfigurationView.fastWidth, height: 1)
+
+                        if density.showsModel {
+                            Text(model.shortName)
+                                .font(.system(size: IslandTypography.body, weight: .medium, design: .monospaced))
+                                .foregroundStyle(.white.opacity(0.46))
+                                .truncationMode(.middle)
+                                .minimumScaleFactor(0.78)
+                                .frame(width: ThreadConfigurationView.modelWidth, alignment: .leading)
+                                .help(model.fullName)
+                                .accessibilityLabel(model.fullName)
+                        }
+
+                        if density.showsReasoning, let effort = model.effort {
+                            ThreadSettingBadge(text: effort, color: ThreadConfigurationView.reasoningBadgeColor(for: effort))
+                                .frame(width: reasoningColumnWidth, alignment: .leading)
+                        }
+                    }
+                    .frame(width: ThreadConfigurationView.columnWidth(for: density, reasoningWidth: reasoningColumnWidth),
+                           alignment: .leading)
+
+                    Text(details.map { compactTokenCount($0.counts.totalTokens) } ?? "—")
+                        .font(.system(size: IslandTypography.body, weight: .medium, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(.white.opacity(0.40))
+                        .minimumScaleFactor(0.7)
+                        .frame(width: IslandLayout.threadTokenColumnWidth, alignment: .trailing)
+                        .help(details.map { agyTokenBreakdown($0.counts, language: language) } ?? "")
+
+                    Spacer(minLength: 0)
+
+                    Text(running != nil ? language.text("执行中", "Running") : conversationUpdatedLabel(details?.updatedAt, language: language))
+                        .foregroundStyle(running != nil ? .green.opacity(0.72) : .white.opacity(0.24))
+                        .minimumScaleFactor(0.82)
+                        .frame(width: language == .chinese
+                               ? IslandLayout.compactThreadTrailingColumnWidth : IslandLayout.threadTrailingColumnWidth,
+                               alignment: .trailing)
+                }
+                .padding(.leading, IslandLayout.metricCenterGutter)
+                .fixedSize(horizontal: true, vertical: false)
+            }
+            .font(.system(size: IslandTypography.body, weight: .semibold, design: .rounded))
             .lineLimit(1)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-            .help(sourceHelp)
-            .accessibilityHidden(true)
+            .frame(height: proxy.size.height)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier(running != nil ? "agy-running-session" : "agy-recent-session")
     }
 
-    private var sourceHelp: String {
-        switch source {
-        case .tui: return language.text("来源：Codex TUI", "Source: Codex TUI")
-        case .app: return language.text("来源：Codex App", "Source: Codex App")
-        case nil: return ""
+    private var title: String { details?.title ?? language.text("AGY 会话", "AGY session") }
+}
+
+private struct ThreadProviderLogo: View {
+    let provider: CompactQuotaRing.Provider
+    private let size: CGFloat = 12
+
+    var body: some View {
+        Group {
+            switch provider {
+            case .gpt:
+                if let logo = AppResources.openAIBlossom {
+                    Image(nsImage: logo)
+                        .resizable()
+                        .renderingMode(.original)
+                        .interpolation(.high)
+                        .scaledToFit()
+                        // The supplied PNG includes transparent padding.
+                        .frame(width: size * 2, height: size * 2)
+                        .opacity(0.78)
+                } else {
+                    Text("GPT")
+                        .font(.system(size: 8, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.66))
+                }
+            case .gemini:
+                Image(systemName: "sparkle")
+                    .font(.system(size: size, weight: .semibold))
+                    .foregroundStyle(CompactQuotaRing.geminiAccent)
+            }
         }
+        .frame(width: IslandLayout.threadSourceColumnWidth, height: IslandLayout.conversationRowHeight)
+        .help(provider == .gpt ? "GPT" : "Gemini")
+        .accessibilityLabel(provider == .gpt ? "GPT" : "Gemini")
     }
 }
 
@@ -3052,11 +3108,12 @@ private enum ThreadConfigurationDensity {
 }
 
 private struct ThreadConfigurationView: View {
-    private static let contextWidth: CGFloat = 16
-    private static let fastWidth: CGFloat = 16
+    static let contextWidth: CGFloat = 16
+    static let fastWidth: CGFloat = 16
     // Fits 6.1-Terra at the normal body size while keeping all rows aligned.
-    private static let modelWidth: CGFloat = 70
-    private static let spacing: CGFloat = 3
+    static let modelWidth: CGFloat = 70
+    static let spacing: CGFloat = 3
+    private static let modelColumnOffset = contextWidth + fastWidth + spacing * 2
     let thread: ThreadSummary
     let density: ThreadConfigurationDensity
     let reasoningWidth: CGFloat
@@ -3066,7 +3123,7 @@ private struct ThreadConfigurationView: View {
     var body: some View {
         HStack(spacing: Self.spacing) {
             ThreadContextWindowStatusView(
-                usage: thread.tokenUsage,
+                usage: thread.tokenUsage?.contextWindow,
                 onHoverChange: onContextHover
             )
 
@@ -3079,17 +3136,15 @@ private struct ThreadConfigurationView: View {
                 reasoningSlot
             }
         }
-        .frame(width: configurationWidth, alignment: .leading)
+        .frame(width: Self.columnWidth(for: density, reasoningWidth: reasoningWidth), alignment: .leading)
     }
 
-    private var configurationWidth: CGFloat {
+    static func columnWidth(for density: ThreadConfigurationDensity, reasoningWidth: CGFloat) -> CGFloat {
         switch density {
         case .full:
-            return Self.contextWidth + Self.fastWidth + Self.modelWidth
-                + reasoningWidth + Self.spacing * 3
+            return Self.modelColumnOffset + Self.modelWidth + Self.spacing + reasoningWidth
         case .compact:
-            return Self.contextWidth + Self.fastWidth + reasoningWidth
-                + Self.spacing * 2
+            return Self.modelColumnOffset + reasoningWidth
         case .minimal:
             return Self.contextWidth + Self.fastWidth + Self.spacing
         }
@@ -3117,7 +3172,7 @@ private struct ThreadConfigurationView: View {
             let displayLabel = CodexDisplayPolicy.reasoningEffortLabel(effort)
             ThreadSettingBadge(
                 text: displayLabel,
-                color: reasoningBadgeColor(for: displayLabel)
+                color: Self.reasoningBadgeColor(for: displayLabel)
             )
             .frame(width: reasoningWidth, alignment: .leading)
             .help(
@@ -3131,7 +3186,7 @@ private struct ThreadConfigurationView: View {
         }
     }
 
-    private func reasoningBadgeColor(for displayLabel: String) -> Color {
+    static func reasoningBadgeColor(for displayLabel: String) -> Color {
         switch displayLabel {
         case "max":
             // Codex CLI Max uses a warm gold-to-orange ignition palette.
@@ -3146,20 +3201,11 @@ private struct ThreadConfigurationView: View {
         }
     }
 
-    static func reasoningColumnWidth(
-        for threads: [ThreadSummary]
-    ) -> CGFloat {
-        threads.compactMap { thread -> CGFloat? in
-            guard let effort = thread.reasoningEffort?.trimmingCharacters(
-                in: .whitespacesAndNewlines
-            ), !effort.isEmpty else {
-                return nil
-            }
-            let font = NSFont.monospacedSystemFont(
-                ofSize: IslandTypography.settingBadge,
-                weight: .semibold
-            )
+    static func reasoningColumnWidth(for efforts: [String]) -> CGFloat {
+        let font = NSFont.monospacedSystemFont(ofSize: IslandTypography.settingBadge, weight: .semibold)
+        return efforts.compactMap { effort -> CGFloat? in
             let displayLabel = CodexDisplayPolicy.reasoningEffortLabel(effort)
+            guard !displayLabel.isEmpty else { return nil }
             let textWidth = (displayLabel as NSString).size(
                 withAttributes: [.font: font]
             ).width
@@ -3170,62 +3216,63 @@ private struct ThreadConfigurationView: View {
 }
 
 private struct ThreadContextWindowStatusView: View {
-    let usage: ThreadTokenUsage?
+    private static let diameter: CGFloat = 11
+    private static let strokeWidth: CGFloat = 2.2
+    let usage: ThreadContextUsage?
+    var showsLastCall = false
     let onHoverChange: (Bool, CGPoint?) -> Void
     @Environment(\.islandInterfaceLanguage) private var language
-    @State private var isPointerInside = false
+    @Environment(\.islandContextPointer) private var pointer
 
     var body: some View {
         GeometryReader { proxy in
+            let frame = proxy.frame(in: .named(IslandCoordinateSpace.name))
+            let isHovered = pointer.map { frame.contains($0) } ?? false
+
             contextRing
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .onContinuousHover { phase in
-                    switch phase {
-                    case .active(let location):
-                        let localFrame = proxy.frame(
-                            in: .named(IslandCoordinateSpace.name)
-                        )
-                        isPointerInside = true
-                        onHoverChange(
-                            true,
-                            CGPoint(
-                                x: localFrame.minX + location.x,
-                                y: localFrame.minY + location.y
-                            )
-                        )
-                    case .ended:
-                        guard isPointerInside else { return }
-                        isPointerInside = false
-                        onHoverChange(false, nil)
-                    }
+                .onChange(of: isHovered) { hovered in
+                    onHoverChange(hovered, hovered ? CGPoint(x: frame.midX, y: frame.midY) : nil)
                 }
-                .help(contextWindowHelp(usage, language: language))
+                .onAppear {
+                    if isHovered { onHoverChange(true, CGPoint(x: frame.midX, y: frame.midY)) }
+                }
+                .onDisappear {
+                    if isHovered { onHoverChange(false, nil) }
+                }
         }
-        .frame(width: 16, height: 20)
+        .frame(width: ThreadConfigurationView.contextWidth, height: 20)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(contextWindowHelp(usage, language: language))
+        .accessibilityLabel(helpText)
+    }
+
+    private var helpText: String {
+        contextWindowHelp(usage, language: language, showsLastCall: showsLastCall)
     }
 
     private var contextRing: some View {
         ZStack {
             Circle()
-                .stroke(Color.white.opacity(0.13), lineWidth: 2.2)
+                .stroke(Color.white.opacity(0.13), lineWidth: Self.strokeWidth)
 
-            if let fraction = contextWindowFraction(usage) {
+            if let usage, usage.used > 0 {
+                let circumference = CGFloat.pi * Self.diameter
+                let minimumGap: CGFloat = 1.5
+                let fraction = usage.isFull ? 1 : min(CGFloat(usage.usedFraction), 1 - minimumGap / circumference)
+                let hasRoomForRoundCaps = (1 - fraction) * circumference >= Self.strokeWidth + minimumGap
                 Circle()
                     .trim(from: 0, to: fraction)
                     .stroke(
                         Color.white.opacity(0.58),
                         style: StrokeStyle(
-                            lineWidth: 2.2,
-                            lineCap: .round
+                            lineWidth: Self.strokeWidth,
+                            lineCap: usage.isFull || hasRoomForRoundCaps ? .round : .butt
                         )
                     )
                     .rotationEffect(.degrees(-90))
             }
         }
-        .frame(width: 11, height: 11)
+        .frame(width: Self.diameter, height: Self.diameter)
     }
 }
 
@@ -3238,7 +3285,7 @@ private struct ThreadFastStatusIconView: View {
         Image(systemName: "bolt.fill")
             .font(.system(size: 9.5, weight: .bold))
             .foregroundStyle(fastColor)
-            .frame(width: 16, height: 20)
+            .frame(width: ThreadConfigurationView.fastWidth, height: 20)
             .contentShape(Rectangle())
             .help(fastHelp)
             .accessibilityLabel(fastHelp)
@@ -3267,24 +3314,19 @@ private struct ThreadFastStatusIconView: View {
 }
 
 private struct ThreadTokenUsageView: View {
-    @AppStorage("codexIsland.remainingShowsCredits")
-    private var showsRemainingCredits = false
     let usage: ThreadTokenUsage?
     let onHoverChange: (Bool, CGPoint?) -> Void
     @Environment(\.islandInterfaceLanguage) private var language
-    @Environment(\.islandColorTheme) private var theme
     @State private var isPointerInside = false
 
     var body: some View {
         GeometryReader { proxy in
             Group {
                 if let usage {
-                    Text(showsRemainingCredits
-                        ? (usage.creditEstimate?.amountText ?? "—")
-                        : compactTokenCount(usage.totalTokens))
+                    Text(compactTokenCount(usage.totalTokens))
                         .font(.system(size: IslandTypography.body, weight: .medium, design: .monospaced))
                         .monospacedDigit()
-                        .foregroundStyle(showsRemainingCredits ? theme.accent : Color.white.opacity(0.31))
+                        .foregroundStyle(.white.opacity(0.31))
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
                         .accessibilityLabel(
@@ -3319,13 +3361,11 @@ private struct ThreadTokenUsageView: View {
                 }
             }
         }
-        .frame(width: 46, height: 20)
+        .frame(width: IslandLayout.threadTokenColumnWidth, height: 20)
     }
 }
 
 private struct TokenUsageDetailPopover: View {
-    @AppStorage("codexIsland.remainingShowsCredits")
-    private var showsRemainingCredits = false
     static let height: CGFloat = 78
 
     static func size(
@@ -3353,10 +3393,9 @@ private struct TokenUsageDetailPopover: View {
             .max() ?? 0
         let baseWidth: CGFloat = language == .english ? 320 : 290
         let overflowCharacters = max(0, longestValue - 13)
-        let creditCharacters = (usage.creditEstimate?.displayText.count ?? 9) + 2
         let headerWidth = CGFloat(language == .english ? 110 : 68)
             + CGFloat(exactTokenCount(usage.totalTokens).count) * 7
-            + CGFloat(creditCharacters) * 6.5 + 60
+            + 60
         return min(460, max(headerWidth, baseWidth + CGFloat(overflowCharacters) * 13))
     }
 
@@ -3375,13 +3414,13 @@ private struct TokenUsageDetailPopover: View {
                     .tracking(0.25)
                     .foregroundStyle(.white.opacity(0.38))
 
-                Text(consumptionText)
+                Text(exactTokenCount(usage.totalTokens) + language.text(" 词元", " Tokens"))
+                    .foregroundStyle(theme.accent.opacity(0.88))
                     .font(.system(size: IslandTypography.body, weight: .semibold, design: .monospaced))
                     .monospacedDigit()
                     .tracking(-0.45)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
-                    .help(tokenCreditHelp(usage, language: language))
 
                 Spacer(minLength: 0)
             }
@@ -3423,17 +3462,6 @@ private struct TokenUsageDetailPopover: View {
         .accessibilityLabel(tokenUsageHelp(usage, language: language))
     }
 
-    private var consumptionText: AttributedString {
-        let tokenValue = exactTokenCount(usage.totalTokens) + language.text(" 词元", " Tokens")
-        let creditValue = localizedCredits(usage.creditEstimate?.displayText ?? "— credits", language: language)
-        var first = AttributedString(showsRemainingCredits ? creditValue : tokenValue)
-        first.foregroundColor = showsRemainingCredits ? theme.accent : theme.accent.opacity(0.88)
-        var second = AttributedString(" (" + (showsRemainingCredits ? tokenValue : creditValue) + ")")
-        second.foregroundColor = showsRemainingCredits ? theme.accent.opacity(0.88) : theme.accent
-        first.append(second)
-        return first
-    }
-
     private func detail(
         _ label: String,
         _ value: Int64,
@@ -3472,25 +3500,27 @@ private struct ContextWindowPopover: View {
     static let height: CGFloat = 72
     static let size = CGSize(width: width, height: height)
 
-    let usage: ThreadTokenUsage?
+    let usage: ThreadContextUsage?
+    var showsLastCall = false
     @Environment(\.displayScale) private var displayScale
     @Environment(\.islandInterfaceLanguage) private var language
     @Environment(\.islandColorTheme) private var theme
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(language.text("上下文窗口", "Context window"))
+            Text(showsLastCall ? language.text("最近一次调用的上下文预算", "Last call context budget")
+                               : language.text("上下文窗口", "Context window"))
                 .font(.system(size: IslandTypography.body, weight: .bold, design: .rounded))
                 .tracking(0.2)
                 .foregroundStyle(.white.opacity(0.42))
 
-            if let values = contextWindowValues(usage) {
-                Text(usageSummary())
+            if let usage {
+                Text(usageSummary(usage))
                     .font(.system(size: IslandTypography.emphasized, weight: .medium, design: .rounded))
                     .foregroundStyle(.white.opacity(0.86))
                     .lineLimit(1)
 
-                Text(tokenSummary(values))
+                Text(tokenSummary(usage))
                     .font(.system(size: IslandTypography.body, weight: .semibold, design: .monospaced))
                     .monospacedDigit()
                     .foregroundStyle(theme.accent.opacity(0.84))
@@ -3523,11 +3553,11 @@ private struct ContextWindowPopover: View {
         )
         .shadow(color: .black.opacity(0.48), radius: 8, y: 3)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(contextWindowHelp(usage, language: language))
+        .accessibilityLabel(contextWindowHelp(usage, language: language, showsLastCall: showsLastCall))
     }
 
-    private func usageSummary() -> String {
-        let usedPercent = usage?.contextUsedPercent ?? 0
+    private func usageSummary(_ usage: ThreadContextUsage) -> String {
+        let usedPercent = usage.usedPercent
         let remainingPercent = max(0, 100 - usedPercent)
         return language.text(
             "已使用 \(usedPercent)%（剩余 \(remainingPercent)%）",
@@ -3535,98 +3565,12 @@ private struct ContextWindowPopover: View {
         )
     }
 
-    private func tokenSummary(
-        _ values: (used: Int64, window: Int64)
-    ) -> String {
+    private func tokenSummary(_ values: ThreadContextUsage) -> String {
         language.text(
-            "已使用 \(compactTokenCount(values.used)) / \(compactTokenCount(values.window)) 词元",
-            "\(compactTokenCount(values.used)) / \(compactTokenCount(values.window)) tokens used"
+            "已使用 \(compactTokenCount(values.used)) / \(compactTokenCount(values.capacity)) 词元",
+            "\(compactTokenCount(values.used)) / \(compactTokenCount(values.capacity)) tokens used"
         )
     }
-}
-
-private struct CreditChartLegendPopover: View {
-    private static let horizontalPadding: CGFloat = 11
-    private static let verticalPadding: CGFloat = 9
-
-    let kind: CreditChartLegendKind
-
-    @Environment(\.displayScale) private var displayScale
-    @Environment(\.islandInterfaceLanguage) private var language
-    @Environment(\.islandColorTheme) private var theme
-    static func size(
-        for kind: CreditChartLegendKind,
-        language: IslandInterfaceLanguage
-    ) -> CGSize {
-        switch (kind, language) {
-        case (.standard, .chinese):
-            return CGSize(width: 320, height: 104)
-        case (.standard, .english):
-            return CGSize(width: 344, height: 112)
-        case (.actual, .chinese):
-            return CGSize(width: 344, height: 120)
-        case (.actual, .english):
-            return CGSize(width: 358, height: 146)
-        }
-    }
-
-    var body: some View {
-        let popoverSize = Self.size(for: kind, language: language)
-
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                CreditChartLegendMarker(
-                    kind: kind,
-                    color: theme.accent,
-                    isVisible: true,
-                    width: 5,
-                    height: 10
-                )
-
-                if kind == .actual {
-                    Image(systemName: "bolt.fill")
-                        .font(.system(size: IslandTypography.body, weight: .bold))
-                        .foregroundStyle(theme.accent)
-                        .accessibilityHidden(true)
-                }
-
-                Text(kind.title(for: language))
-                    .font(.system(size: IslandTypography.body, weight: .bold, design: .rounded))
-                    .foregroundStyle(theme.accent)
-                    .lineLimit(1)
-            }
-
-            Text(kind.explanation(for: language))
-                .font(.system(size: IslandTypography.body, weight: .medium, design: .rounded))
-                .foregroundStyle(.white.opacity(0.62))
-                .lineSpacing(2)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.horizontal, Self.horizontalPadding)
-        .padding(.vertical, Self.verticalPadding)
-        .frame(
-            width: popoverSize.width,
-            height: popoverSize.height,
-            alignment: .topLeading
-        )
-        .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(Color(red: 0.018, green: 0.020, blue: 0.026))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .strokeBorder(
-                    Color.white.opacity(0.12),
-                    lineWidth: 1 / max(1, displayScale)
-                )
-        )
-        .shadow(color: .black.opacity(0.52), radius: 8, y: 3)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(
-            "\(kind.title(for: language))，\(kind.explanation(for: language))"
-        )
-    }
-
 }
 
 private struct ThreadSettingBadge: View {
@@ -3647,32 +3591,73 @@ private struct ThreadSettingBadge: View {
     }
 }
 
+struct AccountSummaryRow<Avatar: View, Quota: View>: View {
+    let name: String
+    let badge: String?
+    var badgeHelp: String? = nil
+    @ViewBuilder let avatar: Avatar
+    @ViewBuilder let quota: Quota
+
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.islandColorTheme) private var theme
+
+    var body: some View {
+        HStack(spacing: 0) {
+            HStack(spacing: 10) {
+                avatar
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(name)
+                        .font(.system(size: IslandTypography.profileName, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.82))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+
+                    if let badge {
+                        let tint = theme.accent
+                        Text(badge)
+                            .font(.system(size: IslandTypography.body, weight: .bold, design: .rounded))
+                            .foregroundStyle(tint.opacity(0.88))
+                            .lineLimit(1)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(tint.opacity(0.09), in: Capsule())
+                            .overlay(
+                                Capsule().strokeBorder(tint.opacity(0.14), lineWidth: 1 / max(1, displayScale))
+                            )
+                            .help(badgeHelp ?? badge)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(width: IslandLayout.accountIdentityWidth, alignment: .leading)
+
+            quota
+        }
+        .padding(.horizontal, IslandLayout.contentHorizontalInset)
+        .frame(height: IslandLayout.accountRowHeight)
+    }
+}
+
 private struct AccountActivityCard: View {
-    @AppStorage("codexIsland.remainingShowsCredits")
-    private var showsRemainingCredits = false
     let identity: ProfileIdentitySummary
     let usage: UsageSummary
     let todayTokens: Int64?
     let hourlyUsage: [HourlyUsageBucket]
     let dailyUsage: [DailyUsageBucket]
-    let chartCreditTotals: [Date: CodexChartCreditTotal]
-    let window: RateLimitWindow?
+    let limits: RateLimitBucket?
     let resetSummary: ResetCreditSummary?
     let onResetHoverChange: (Bool, CGPoint?) -> Void
-    let onLegendHoverChange: (CreditChartLegendKind, Bool, CGPoint?) -> Void
+    let isActivityChartExpanded: Bool
+    let onToggleActivityChart: () -> Void
+    let agyUsage: AgyUsageState
+    let agyToday: AgyUsageInterval<Date>?
+    let agyHistory: AgyUsageHistory?
     let plan: CodexSubscriptionPlan?
 
     @Environment(\.displayScale) private var displayScale
     @Environment(\.islandInterfaceLanguage) private var language
     @Environment(\.islandColorTheme) private var theme
-    // Keep the existing preference keys for credit-series visibility.
-    // Token charts always show actual usage, independently of these settings.
-    @AppStorage("codexIsland.tokenChartShowsActual")
-    private var showsStandardCredits = true
-    @AppStorage("codexIsland.tokenChartShowsBilled")
-    private var showsActualCredits = true
-    @State private var hoveredBucket: DailyUsageBucket?
-    @State private var hoveredHourlyBucket: HourlyUsageBucket?
+    @State private var hoveredBucketID: DashboardUsageBucket.ID?
     @Binding private var chartRange: TokenChartRange
     @State private var avatarImage: NSImage?
 
@@ -3682,16 +3667,15 @@ private struct AccountActivityCard: View {
         todayTokens: Int64?,
         hourlyUsage: [HourlyUsageBucket],
         dailyUsage: [DailyUsageBucket],
-        chartCreditTotals: [Date: CodexChartCreditTotal],
-        window: RateLimitWindow?,
+        limits: RateLimitBucket?,
         resetSummary: ResetCreditSummary?,
         onResetHoverChange: @escaping (Bool, CGPoint?) -> Void,
-        onLegendHoverChange: @escaping (
-            CreditChartLegendKind,
-            Bool,
-            CGPoint?
-        ) -> Void,
         chartRange: Binding<TokenChartRange>,
+        isActivityChartExpanded: Bool,
+        onToggleActivityChart: @escaping () -> Void,
+        agyUsage: AgyUsageState,
+        agyToday: AgyUsageInterval<Date>?,
+        agyHistory: AgyUsageHistory?,
         plan: CodexSubscriptionPlan?
     ) {
         self.identity = identity
@@ -3699,163 +3683,133 @@ private struct AccountActivityCard: View {
         self.todayTokens = todayTokens
         self.hourlyUsage = hourlyUsage
         self.dailyUsage = dailyUsage
-        self.chartCreditTotals = chartCreditTotals
-        self.window = window
+        self.limits = limits
         self.resetSummary = resetSummary
         self.onResetHoverChange = onResetHoverChange
-        self.onLegendHoverChange = onLegendHoverChange
+        self.isActivityChartExpanded = isActivityChartExpanded
+        self.onToggleActivityChart = onToggleActivityChart
+        self.agyUsage = agyUsage
+        self.agyToday = agyToday
+        self.agyHistory = agyHistory
         self.plan = plan
         _avatarImage = State(initialValue: identity.avatarData.flatMap(NSImage.init(data:)))
         _chartRange = chartRange
     }
 
-    private var recentUsage: [DailyUsageBucket] {
-        CodexUsageTimeline.lastDaysIncludingToday(
+    private var activityBuckets: [DashboardUsageBucket] {
+        if isActivityChartExpanded, chartRange == .hours48 {
+            return DashboardUsageBucket.hourly(codex: hourlyUsage, agy: agyHistory?.hourly ?? [])
+        }
+
+        let now = Date()
+        let calendar = CodexUsageTimeline.calendar()
+        let days = CodexUsageTimeline.lastDaysIncludingToday(
             from: usage.dailyUsageBuckets,
             todayTokens: todayTokens,
-            localDailyBuckets: dailyUsage
+            localDailyBuckets: dailyUsage,
+            count: isActivityChartExpanded ? CodexDailyTokenUsageReader.recentDayCount : 1,
+            now: now,
+            calendar: calendar
         )
+        var agyDays = isActivityChartExpanded ? (agyHistory?.daily ?? []) : []
+        if let agyToday, agyToday.start == calendar.startOfDay(for: now), let day = days.last {
+            // Today's local total keeps updating when the chart's history is paused.
+            agyDays.append(.init(start: day.startDate, counts: agyToday.counts))
+        }
+        return DashboardUsageBucket.daily(codex: days, agy: agyDays)
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                HStack(alignment: .center, spacing: 10) {
-                    profileAvatar
-
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(displayName)
-                            .font(.system(size: IslandTypography.profileName, weight: .semibold, design: .rounded))
-                            .foregroundStyle(.white.opacity(0.82))
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .layoutPriority(1)
-
-                        if let plan {
-                            Text(plan.badgeLabel)
-                                .font(.system(size: IslandTypography.body, weight: .bold, design: .rounded))
-                                .foregroundStyle(theme.accent.opacity(0.88))
-                                .lineLimit(1)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 2)
-                                .background(
-                                    Capsule(style: .continuous)
-                                        .fill(theme.accent.opacity(0.09))
-                                )
-                                .overlay(
-                                    Capsule(style: .continuous)
-                                        .strokeBorder(
-                                            theme.accent.opacity(0.14),
-                                            lineWidth: 1 / max(1, displayScale)
-                                        )
-                                )
-                                .fixedSize(horizontal: true, vertical: true)
-                                .help(plan.displayName)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .frame(width: 178, alignment: .leading)
-
-                QuotaMetric(
-                    window: window,
-                    plan: plan,
-                    resetSummary: resetSummary,
-                    onResetHoverChange: onResetHoverChange
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .padding(.horizontal, IslandLayout.contentHorizontalInset)
-            .frame(height: 76)
-            .padding(.top, 4)
-            .contentShape(Rectangle())
-            .onTapGesture { CodexLauncher.openCodex() }
-
+            codexAccountRow
             Hairline()
                 .padding(.horizontal, IslandLayout.contentHorizontalInset)
 
-            VStack(spacing: 0) {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Text(activityTitle)
-                        .font(.system(size: IslandTypography.emphasized, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(.white.opacity(0.42))
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: true)
+            GeminiAccountRow(state: agyUsage, language: language)
 
-                    if let activityDetail {
-                        Text(activityDetail)
-                            .font(.system(size: IslandTypography.body, weight: .semibold, design: .rounded))
-                            .monospacedDigit()
-                            .foregroundStyle(theme.accent.opacity(0.72))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                            .help(String(activityDetail.characters) + language.text(
-                                "。额度点 仅按本机日志折算，不包含其他电脑的用量。≥ 表示本机部分调用缺少费率或明细，仅显示可计价部分；— 表示暂无足够本机明细。",
-                                ". Credits are calculated from local logs only, excluding other computers. ≥ indicates some local calls lack pricing details; — means insufficient local records."
-                            ))
-                    }
-
-                    Spacer(minLength: 4)
-                    chartLegend
-                        .layoutPriority(2)
-                    chartRangePicker
-                        .layoutPriority(3)
-                }
-                .frame(height: 28)
-
-                if showsRemainingCredits {
-                    CreditActivityChart(
-                        buckets: creditChartBuckets,
-                        showsStandard: showsStandardCredits, showsActualCredits: showsActualCredits,
-                        hoveredID: chartRange == .days30 ? hoveredBucket?.id : hoveredHourlyBucket.map { String($0.hourStart.timeIntervalSince1970) },
-                        onHover: { id, hovering in
-                            if chartRange == .days30 {
-                                updateHoveredBucket(recentUsage.first { $0.id == id }, hovering: hovering)
-                            } else {
-                                updateHoveredHourlyBucket(hourlyUsage.first { String($0.hourStart.timeIntervalSince1970) == id }, hovering: hovering)
-                            }
-                        }
-                    )
-                    .frame(height: 82)
-                } else if chartRange == .days30 {
-                    DailyTokenActivityChart(
-                        buckets: recentUsage,
-                        hoveredBucket: hoveredBucket,
-                        onHover: updateHoveredBucket
-                    )
-                    .frame(height: 82)
-                } else {
-                    HourlyTokenActivityChart(
-                        buckets: hourlyUsage,
-                        hoveredBucket: hoveredHourlyBucket,
-                        onHover: updateHoveredHourlyBucket
-                    )
-                    .frame(height: 82)
-                }
-
-                chartAxis
-                    .frame(height: 17, alignment: .top)
-            }
-            .padding(.horizontal, IslandLayout.contentHorizontalInset)
-            .padding(.top, 1)
-            .padding(.bottom, 1)
-            .contentShape(Rectangle())
-            .onTapGesture { CodexLauncher.openCodex() }
+            Hairline()
+                .padding(.horizontal, IslandLayout.contentHorizontalInset)
+            activityChartSection
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity, alignment: .top)
         .onChange(of: identity.avatarData) { data in
             avatarImage = data.flatMap(NSImage.init(data:))
         }
-        .onChange(of: showsRemainingCredits) { _ in
-            onLegendHoverChange(.standard, false, nil)
-            onLegendHoverChange(.actual, false, nil)
+        .onChange(of: isActivityChartExpanded) { expanded in
+            guard !expanded else { return }
+            hoveredBucketID = nil
         }
-        .onAppear {
-            if !showsStandardCredits && !showsActualCredits {
-                showsActualCredits = true
+    }
+
+    private var codexAccountRow: some View {
+        AccountSummaryRow(name: displayName, badge: plan?.badgeLabel, badgeHelp: plan?.displayName) {
+            profileAvatar
+        } quota: {
+            QuotaMetric(
+                limits: limits,
+                resetSummary: resetSummary,
+                onResetHoverChange: onResetHoverChange
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { CodexLauncher.openCodex() }
+    }
+
+    private var activityChartSection: some View {
+        let buckets = activityBuckets
+        let selected = buckets.first { $0.id == hoveredBucketID } ?? buckets.last
+        return VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                chartToggle
+                if let selected {
+                    activityDetail(selected)
+                }
+                Spacer(minLength: 0)
+                if isActivityChartExpanded {
+                    TokenChartRangePicker(chartRange: chartRange) { range in
+                        chartRange = range
+                        hoveredBucketID = nil
+                    }
+                    .layoutPriority(1)
+                }
+            }
+            .frame(height: IslandLayout.activityChartHeaderHeight)
+            if isActivityChartExpanded {
+                activityPlot(buckets)
             }
         }
+        .padding(.horizontal, IslandLayout.contentHorizontalInset)
+        .padding(.vertical, IslandLayout.activityChartVerticalInset)
+    }
+
+    private func activityPlot(_ buckets: [DashboardUsageBucket]) -> some View {
+        VStack(spacing: 0) {
+            TokenActivityChart(buckets: buckets, range: chartRange, hoveredBucketID: hoveredBucketID) { id, hovering in
+                if hovering {
+                    hoveredBucketID = id
+                } else if hoveredBucketID == id {
+                    hoveredBucketID = nil
+                }
+            }
+            .frame(height: IslandLayout.activityChartPlotHeight)
+            TokenChartAxis(range: chartRange, buckets: buckets)
+                .frame(height: IslandLayout.activityChartAxisHeight, alignment: .top)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { CodexLauncher.openCodex() }
+    }
+
+    private var chartToggle: some View {
+        UsageChartDisclosure(
+            title: language.text("用量", "Usage"),
+            helpText: isActivityChartExpanded
+                ? language.text("收起用量图", "Collapse usage chart")
+                : language.text("展开用量图", "Expand usage chart"),
+            isExpanded: isActivityChartExpanded,
+            action: onToggleActivityChart
+        )
+        .accessibilityIdentifier("usage-chart-toggle")
     }
 
     @ViewBuilder
@@ -3865,7 +3819,7 @@ private struct AccountActivityCard: View {
                 .resizable()
                 .interpolation(.high)
                 .scaledToFill()
-                .frame(width: 44, height: 44)
+                .frame(width: IslandLayout.accountAvatarSize, height: IslandLayout.accountAvatarSize)
                 .clipShape(Circle())
                 .overlay(avatarBorder)
         } else {
@@ -3882,7 +3836,7 @@ private struct AccountActivityCard: View {
                     .font(.system(size: IslandTypography.body, weight: .bold, design: .rounded))
                     .foregroundStyle(.white.opacity(0.88))
             }
-            .frame(width: 44, height: 44)
+            .frame(width: IslandLayout.accountAvatarSize, height: IslandLayout.accountAvatarSize)
             .overlay(avatarBorder)
         }
     }
@@ -3908,192 +3862,89 @@ private struct AccountActivityCard: View {
         displayName.first.map(String.init)?.uppercased() ?? "C"
     }
 
-    private var activityTitle: String {
-        chartRange == .days30
-            ? language.text("每日", "Daily")
-            : language.text("分时", "Hourly")
-    }
-
-    private var creditChartBuckets: [CreditChartBucket] {
-        if chartRange == .days30 {
-            let totals = dailyCreditTotals
-            return recentUsage.map { bucket in
-                CreditChartBucket(id: bucket.id,
-                    label: shortUsageDate(bucket.startDate, language: language),
-                    total: totals[bucket.startDate] ?? CodexChartCreditTotal())
-            }
-        }
-        return hourlyUsage.map { bucket in
-            CreditChartBucket(id: String(bucket.hourStart.timeIntervalSince1970),
-                label: hourlyUsageDateText(bucket.hourStart, language: language),
-                total: chartCreditTotals[bucket.hourStart] ?? CodexChartCreditTotal())
+    private func activityDetail(_ bucket: DashboardUsageBucket) -> some View {
+        HStack(spacing: 10) {
+            Text(usageBucketDateText(bucket.id, language: language))
+                .font(.system(size: IslandTypography.body, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(.white.opacity(0.52))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            chartValue("codex", tokens: bucket.codexTokens, outlined: false)
+            chartValue("antigravity", tokens: bucket.agyCounts?.totalTokens, outlined: true)
+                .help(bucket.agyCounts.map { agyTokenBreakdown($0, language: language) } ?? "")
         }
     }
 
-    private var activityDetail: AttributedString? {
-        // Hover state identifies the selected bucket. Resolve its current data
-        // on every refresh so a stationary pointer does not freeze token totals
-        // while the chart and credit estimates continue to update.
-        if chartRange == .hours48,
-           let bucket = hourlyUsage.first(where: { $0.id == hoveredHourlyBucket?.id }) ?? hourlyUsage.last {
-            return chartDetail(
-                dateText: hourlyUsageDateText(bucket.hourStart, language: language),
-                actualTokens: bucket.tokens,
-                creditTotal: chartCreditTotals[bucket.hourStart] ?? CodexChartCreditTotal()
-            )
+    private func chartValue(_ provider: String, tokens: Int64?, outlined: Bool) -> some View {
+        let value = tokens.map(chartTokenCount) ?? "—"
+        return HStack(spacing: 4) {
+            TokenChartSlimBar(height: 8, width: 5, color: theme.accent.opacity(0.88), outlined: outlined)
+                .accessibilityHidden(true)
+            Text(provider)
+                .font(.system(size: IslandTypography.body, weight: .medium, design: .rounded))
+                .foregroundStyle(.white.opacity(0.52))
+            Text(value)
+                .font(.system(size: IslandTypography.body, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(theme.accent.opacity(0.9))
         }
-        if chartRange == .days30,
-           let bucket = recentUsage.first(where: { $0.id == hoveredBucket?.id }) ?? recentUsage.last {
-            return chartDetail(
-                dateText: shortUsageDate(bucket.startDate, language: language),
-                actualTokens: bucket.tokens,
-                creditTotal: dailyCreditTotal(for: bucket.startDate)
-            )
-        }
-        return nil
+        .fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(provider)
+        .accessibilityValue(tokens.map(exactTokenCount) ?? language.text("暂无数据", "Unavailable"))
     }
+}
 
-    private func dailyCreditTotal(for date: String) -> CodexChartCreditTotal {
-        dailyCreditTotals[date] ?? CodexChartCreditTotal()
-    }
+private struct UsageChartDisclosure: View {
+    let title: String
+    let helpText: String
+    let isExpanded: Bool
+    let action: () -> Void
 
-    private var dailyCreditTotals: [String: CodexChartCreditTotal] {
-        CodexUsageTimeline.dailyCreditTotals(from: chartCreditTotals)
-    }
-
-    private func chartDetail(
-        dateText: String,
-        actualTokens: Int64,
-        creditTotal: CodexChartCreditTotal
-    ) -> AttributedString {
-        if showsRemainingCredits {
-            let values = creditTotal.chartDisplayText(
-                matching: actualTokens, showsStandard: showsStandardCredits, showsActual: showsActualCredits
-            )
-            var detail = AttributedString("\(dateText) · ")
-            detail.foregroundColor = theme.accent.opacity(0.72)
-            var credits = AttributedString(values)
-            credits.foregroundColor = theme.accent
-            detail.append(credits)
-            var tokens = AttributedString(" (\(chartTokenCount(actualTokens)))")
-            tokens.foregroundColor = theme.accent.opacity(0.72)
-            detail.append(tokens)
-            return detail
-        }
-        var detail = AttributedString("\(dateText) · \(chartTokenCount(actualTokens))")
-        let creditAmount = creditTotal.displayText(matching: actualTokens)
-            .replacingOccurrences(of: " credits", with: "")
-        var credits = AttributedString(" (\(creditAmount))")
-        credits.foregroundColor = theme.accent
-        detail.append(credits)
-        return detail
-    }
-
-    @ViewBuilder
-    private var chartLegend: some View {
-        if showsRemainingCredits {
-            creditChartLegend
-        } else {
-            HStack(spacing: 3) {
-                TokenChartSlimBar(height: 8, width: 5, color: theme.accent.opacity(0.78), isEmpty: false)
-                Text(language.text("实际", "Actual"))
-                    .font(.system(size: 9, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.38))
-            }
-            .fixedSize(horizontal: true, vertical: true)
-            .help(language.text("模型实际处理的词元数。", "The number of tokens processed by the model."))
-        }
-    }
-
-    private var creditChartLegend: some View {
-        HStack(spacing: 7) {
-            chartLegendItem(
-                kind: .standard,
-                color: theme.accent.opacity(0.78),
-                isVisible: showsStandardCredits
-            ) {
-                toggleStandardCreditSeries()
-            }
-            chartLegendItem(
-                kind: .actual,
-                color: theme.accent.opacity(0.86),
-                isVisible: showsActualCredits
-            ) {
-                toggleActualCreditSeries()
-            }
-        }
-        .fixedSize(horizontal: true, vertical: true)
-    }
-
-    private func chartLegendItem(
-        kind: CreditChartLegendKind,
-        color: Color,
-        isVisible: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
+    var body: some View {
         Button(action: action) {
-            HStack(spacing: 3) {
-                CreditChartLegendMarker(
-                    kind: kind,
-                    color: color,
-                    isVisible: isVisible,
-                    width: 5,
-                    height: 8
-                )
-                if kind == .actual {
-                    Image(systemName: "bolt.fill")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(color.opacity(isVisible ? 1 : 0.24))
-                        .accessibilityHidden(true)
-                }
-                Text(kind.title(for: language))
-                    .font(.system(size: 9, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white.opacity(isVisible ? 0.38 : 0.18))
+            HStack(spacing: 5) {
+                Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 8, weight: .bold))
+                    .frame(width: 9)
+                Text(title)
+                    .font(.system(size: IslandTypography.emphasized, weight: .semibold, design: .rounded))
+                    .lineLimit(1)
             }
-            .frame(height: 20)
+            .foregroundStyle(.white.opacity(0.62))
+            .frame(height: IslandLayout.activityChartHeaderHeight)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { hovering in
-            onLegendHoverChange(kind, hovering, nil)
-        }
-        .onContinuousHover(
-            coordinateSpace: .named(IslandCoordinateSpace.name)
-        ) { phase in
-            switch phase {
-            case .active(let location):
-                onLegendHoverChange(kind, true, location)
-            case .ended:
-                onLegendHoverChange(kind, false, nil)
-            }
-        }
-        .accessibilityLabel(kind.title(for: language))
-        .accessibilityHint(kind.explanation(for: language))
+        .fixedSize()
+        .help(helpText)
+        .accessibilityLabel(helpText)
     }
+}
 
-    private func toggleStandardCreditSeries() {
-        if showsStandardCredits && !showsActualCredits {
-            showsStandardCredits = false
-            showsActualCredits = true
-        } else {
-            showsStandardCredits.toggle()
-        }
+private func agyTokenBreakdown(_ counts: AgyTokenCounts, language: IslandInterfaceLanguage) -> String {
+    let input = chartTokenCount(counts.input)
+    let cache = chartTokenCount(counts.cacheRead)
+    let output = chartTokenCount(counts.output)
+    return language.text("输入 \(input) · 缓存命中 \(cache) · 输出 \(output)",
+                         "Input \(input) · Cache read \(cache) · Output \(output)")
+}
+
+private func usageBucketDateText(_ id: DashboardUsageBucket.ID, language: IslandInterfaceLanguage) -> String {
+    switch id {
+    case .day(let date): return shortUsageDate(date, language: language)
+    case .hour(let date): return hourlyUsageDateText(date, language: language)
     }
+}
 
-    private func toggleActualCreditSeries() {
-        if showsActualCredits && !showsStandardCredits {
-            showsActualCredits = false
-            showsStandardCredits = true
-        } else {
-            showsActualCredits.toggle()
-        }
-    }
+private struct TokenChartAxis: View {
+    let range: TokenChartRange
+    let buckets: [DashboardUsageBucket]
+    @Environment(\.islandInterfaceLanguage) private var language
 
-    @ViewBuilder
-    private var chartAxis: some View {
-        let labels = chartRange == .hours48
-            ? hourlyAxisLabels
-            : dailyAxisLabels
+    var body: some View {
+        let labels = axisLabels
         HStack(spacing: 0) {
             ForEach(Array(labels.enumerated()), id: \.offset) { index, label in
                 Text(label)
@@ -4111,29 +3962,17 @@ private struct AccountActivityCard: View {
         .frame(maxWidth: .infinity, alignment: .top)
     }
 
-    private var hourlyAxisLabels: [String] {
-        guard !hourlyUsage.isEmpty else { return [] }
-        let lastIndex = hourlyUsage.count - 1
-        let indices = Array(Set([0, 12, 24, 36, lastIndex]))
-            .filter { $0 >= 0 && $0 <= lastIndex }
-            .sorted()
-        return indices.map { index in
-            hourlyAxisLabel(
-                hourlyUsage[index].hourStart,
-                isCurrent: index == lastIndex
-            )
-        }
-    }
-
-    private var dailyAxisLabels: [String] {
-        guard !recentUsage.isEmpty else { return [] }
-        let lastIndex = recentUsage.count - 1
-        let indices = Array(Set([0, lastIndex / 2, lastIndex])).sorted()
-        return indices.map { index in
-            if index == lastIndex {
-                return language.text("今天", "Today")
+    private var axisLabels: [String] {
+        guard !buckets.isEmpty else { return [] }
+        let lastIndex = buckets.count - 1
+        let indices = range == .hours48 ? [0, 12, 24, 36, lastIndex] : [0, lastIndex / 2, lastIndex]
+        return Set(indices).filter { buckets.indices.contains($0) }.sorted().map { index in
+            switch buckets[index].id {
+            case .day(let date):
+                return index == lastIndex ? language.text("今天", "Today") : shortUsageDate(date, language: language)
+            case .hour(let date):
+                return hourlyAxisLabel(date, isCurrent: index == lastIndex)
             }
-            return shortUsageDate(recentUsage[index].startDate, language: language)
         }
     }
 
@@ -4167,8 +4006,16 @@ private struct AccountActivityCard: View {
         default: return "-\(daysAgo)d \(hour)h"
         }
     }
+}
 
-    private var chartRangePicker: some View {
+private struct TokenChartRangePicker: View {
+    let chartRange: TokenChartRange
+    let onChange: (TokenChartRange) -> Void
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.islandInterfaceLanguage) private var language
+    @Environment(\.islandColorTheme) private var theme
+
+    var body: some View {
         HStack(spacing: 0) {
             chartRangeButton(
                 .days30,
@@ -4199,9 +4046,7 @@ private struct AccountActivityCard: View {
         label: String
     ) -> some View {
         Button {
-            chartRange = range
-            hoveredBucket = nil
-            hoveredHourlyBucket = nil
+            onChange(range)
         } label: {
             Text(label)
                 .font(.system(size: IslandTypography.body, weight: .semibold, design: .rounded))
@@ -4224,25 +4069,6 @@ private struct AccountActivityCard: View {
         .buttonStyle(.plain)
         .help(range.helpText(language: language))
     }
-
-    private func updateHoveredBucket(_ bucket: DailyUsageBucket?, hovering: Bool) {
-        if hovering {
-            hoveredBucket = bucket
-        } else if hoveredBucket?.id == bucket?.id {
-            hoveredBucket = nil
-        }
-    }
-
-    private func updateHoveredHourlyBucket(
-        _ bucket: HourlyUsageBucket?,
-        hovering: Bool
-    ) {
-        if hovering {
-            hoveredHourlyBucket = bucket
-        } else if hoveredHourlyBucket?.id == bucket?.id {
-            hoveredHourlyBucket = nil
-        }
-    }
 }
 
 enum TokenChartRange {
@@ -4259,516 +4085,240 @@ enum TokenChartRange {
     }
 }
 
-private enum TokenChartBarStyle {
-    case solid
-    case marker(seed: UInt64)
-}
-
-private struct TokenChartBarShape: Shape {
-    func path(in rect: CGRect) -> Path {
-        guard rect.width > 0, rect.height > 0 else { return Path() }
-        return Path(
-            roundedRect: rect,
-            cornerRadius: min(rect.width, rect.height) / 2
-        )
-    }
-}
-
-private struct TokenChartSketchRandom {
-    private var state: UInt64
-
-    init(seed: UInt64) {
-        state = seed == 0 ? 0x9E37_79B9_7F4A_7C15 : seed
-    }
-
-    mutating func signed(_ amplitude: CGFloat) -> CGFloat {
-        state &+= 0x9E37_79B9_7F4A_7C15
-        var value = state
-        value = (value ^ (value >> 30)) &* 0xBF58_476D_1CE4_E5B9
-        value = (value ^ (value >> 27)) &* 0x94D0_49BB_1331_11EB
-        value ^= value >> 31
-        let unit = CGFloat(value & 0xFFFF) / CGFloat(UInt16.max)
-        return ((unit * 2) - 1) * amplitude
-    }
-}
-
-private func tokenChartSketchSeed(_ value: String) -> UInt64 {
-    value.utf8.reduce(0xcbf2_9ce4_8422_2325) { hash, byte in
-        (hash ^ UInt64(byte)) &* 0x0000_0100_0000_01B3
-    }
-}
-
-private func tokenChartSketchSeed(_ hourStart: Date) -> UInt64 {
-    let hour = Int64(floor(hourStart.timeIntervalSince1970 / 3_600))
-    return UInt64(bitPattern: hour) &* 0x9E37_79B9_7F4A_7C15
-}
-
-private struct CreditChartLegendMarker: View {
-    let kind: CreditChartLegendKind
-    let color: Color
-    let isVisible: Bool
-    let width: CGFloat
+private struct TokenChartSlimBar: View {
     let height: CGFloat
+    let width: CGFloat
+    let color: Color
+    let outlined: Bool
+    var joinedEdge: VerticalEdge? = nil
 
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
-        ZStack {
-            if isVisible {
-                TokenChartSlimBar(
-                    height: height,
-                    width: width,
-                    color: color,
-                    isEmpty: false,
-                    style: kind == .standard
-                        ? .solid
-                        : .marker(seed: tokenChartSketchSeed("legend"))
+        Group {
+            if height > 0 && width > 0 {
+                let radius = min(height, width) / 2
+                let shape = UnevenRoundedRectangle(
+                    topLeadingRadius: joinedEdge == .top ? 0 : radius,
+                    bottomLeadingRadius: joinedEdge == .bottom ? 0 : radius,
+                    bottomTrailingRadius: joinedEdge == .bottom ? 0 : radius,
+                    topTrailingRadius: joinedEdge == .top ? 0 : radius
                 )
-            } else {
-                RoundedRectangle(cornerRadius: width / 2, style: .continuous)
-                    .strokeBorder(
-                        color.opacity(0.46),
-                        lineWidth: 1 / max(1, displayScale)
+                if outlined {
+                    shape.strokeBorder(color, lineWidth: max(0.8, 1 / max(1, displayScale)))
+                } else {
+                    shape.fill(
+                        LinearGradient(colors: [color, color.opacity(0.58)], startPoint: .top, endPoint: .bottom)
                     )
-                    .frame(width: width, height: height)
+                }
             }
         }
         .frame(width: width, height: height)
     }
 }
 
-private struct TokenChartSlimBar: View {
-    let height: CGFloat
-    let width: CGFloat
-    let color: Color
-    let isEmpty: Bool
-    var style: TokenChartBarStyle = .solid
-
-    @Environment(\.displayScale) private var displayScale
-
-    @ViewBuilder
-    var body: some View {
-        if !isEmpty {
-            switch style {
-            case .solid:
-                TokenChartBarShape()
-                .fill(
-                    LinearGradient(
-                        colors: [color, color.opacity(0.58)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-                .frame(width: width, height: height)
-            case .marker(let seed):
-                Canvas(opaque: false, colorMode: .linear) { context, size in
-                    drawMarkerBar(
-                        context: &context,
-                        size: size,
-                        seed: seed
-                    )
-                }
-                .frame(width: width, height: height)
-            }
-        }
-    }
-
-    private func drawMarkerBar(
-        context: inout GraphicsContext,
-        size: CGSize,
-        seed: UInt64
-    ) {
-        guard size.width > 0, size.height > 0 else { return }
-
-        let pixel = 1 / max(1, displayScale)
-        var random = TokenChartSketchRandom(seed: seed)
-        let baseInset = max(
-            pixel / 2,
-            min(0.42, size.width * 0.08)
-        )
-        let baseRect = CGRect(
-            x: baseInset,
-            y: baseInset,
-            width: max(pixel, size.width - (baseInset * 2)),
-            height: max(pixel, size.height - (baseInset * 2))
-        )
-        let silhouette = TokenChartBarShape().path(in: baseRect)
-
-        // A transparent body with two slightly misregistered outlines stays
-        // legible at menu-bar scale while retaining a restrained hand-drawn
-        // character. The silhouette still preserves the exact data height.
-        context.fill(silhouette, with: .color(color.opacity(0.075)))
-
-        let primaryWidth = max(pixel, min(0.82, size.width * 0.18))
-        let secondaryWidth = max(pixel, min(0.58, size.width * 0.13))
-        let maximumOffset = min(0.20, size.width * 0.04)
-        let topOffset = min(0.22, size.height * 0.018)
-
-        for pass in 0..<2 {
-            let xOffset = random.signed(maximumOffset)
-            let yOffset = pass == 0
-                ? max(0, random.signed(topOffset))
-                : max(0, random.signed(topOffset * 0.75))
-            let passInset = baseInset + CGFloat(pass) * min(0.10, pixel / 2)
-            let rect = CGRect(
-                x: max(0, passInset + xOffset),
-                y: passInset + yOffset,
-                width: max(
-                    pixel,
-                    size.width - (passInset * 2) - abs(xOffset)
-                ),
-                height: max(
-                    pixel,
-                    size.height - (passInset * 2) - yOffset
-                )
-            )
-            let outline = TokenChartBarShape().path(in: rect)
-            context.stroke(
-                outline,
-                with: .color(color.opacity(pass == 0 ? 0.72 : 0.30)),
-                style: StrokeStyle(
-                    lineWidth: pass == 0 ? primaryWidth : secondaryWidth,
-                    lineCap: .round,
-                    lineJoin: .round
-                )
-            )
-        }
-    }
-}
-
-private struct CreditChartCombinedBar: View {
-    let standardHeight: CGFloat
-    let actualHeight: CGFloat
-    let width: CGFloat
-    let color: Color
-    let showsStandard: Bool
-    let showsActual: Bool
-    let isHovered: Bool
-    let seed: UInt64
-
-    private var visibleStandardHeight: CGFloat {
-        showsStandard ? max(0, standardHeight) : 0
-    }
-
-    private var visibleActualHeight: CGFloat {
-        showsActual ? max(0, actualHeight) : 0
-    }
-
-    private var combinedHeight: CGFloat {
-        max(visibleStandardHeight, visibleActualHeight)
-    }
-
-    var body: some View {
-        ZStack(alignment: .bottom) {
-            if visibleActualHeight > 0 {
-                TokenChartSlimBar(
-                    height: visibleActualHeight,
-                    width: width,
-                    color: color,
-                    isEmpty: false,
-                    style: .marker(seed: seed)
-                )
-                .opacity(isHovered ? 1 : 0.92)
-            }
-
-            if visibleStandardHeight > 0 {
-                Rectangle()
-                    .fill(
-                        LinearGradient(
-                            colors: [color, color.opacity(0.58)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-                    .frame(width: width, height: visibleStandardHeight)
-                    .opacity(isHovered ? 0.98 : 0.76)
-            }
-        }
-        .frame(width: width, height: combinedHeight, alignment: .bottom)
-        .clipShape(TokenChartBarShape())
-    }
-}
-
-private struct CreditChartBucket: Identifiable {
-    var id: String
-    var label: String
-    var total: CodexChartCreditTotal
-}
-
-private struct CreditActivityChart: View {
-    let buckets: [CreditChartBucket]
-    let showsStandard: Bool
-    let showsActualCredits: Bool
-    let hoveredID: String?
-    let onHover: (String?, Bool) -> Void
-    @Environment(\.islandInterfaceLanguage) private var language
-    @Environment(\.islandColorTheme) private var theme
-
-    private func visibleCost(_ bucket: CreditChartBucket) -> Double {
-        max(showsStandard ? bucket.total.standardCredits : 0,
-            showsActualCredits ? bucket.total.credits : 0)
-    }
-
-    private func help(for bucket: CreditChartBucket) -> String {
-        guard bucket.total.tokens > 0 else {
-            return bucket.label + language.text(" · 暂无本机用量记录", " · No local usage records")
-        }
-        let standard = bucket.total.amountText(for: bucket.total.standardCredits)
-        let actual = bucket.total.amountText(for: bucket.total.credits)
-        if standard == "—", actual == "—" {
-            return bucket.label + language.text(" · 本机订阅内用量暂无法估算", " · Local included subscription estimate unavailable")
-        }
-        return bucket.label + language.text(
-            " · 本机订阅内用量估算，标准 \(standard) 额度点，实际 \(actual) 额度点。",
-            " · Estimated local included subscription usage. Standard \(standard) credits · Actual \(actual) credits."
-        )
-    }
-
-    var body: some View {
-        GeometryReader { proxy in
-            let maximum = max(0.01, buckets.map(visibleCost).max() ?? 0)
-            HStack(alignment: .bottom, spacing: IslandLayout.activityChartBarSpacing) {
-                ForEach(buckets) { bucket in
-                    let standard = showsStandard ? bucket.total.standardCredits : 0
-                    let actual = showsActualCredits ? bucket.total.credits : 0
-                    ZStack(alignment: .bottom) {
-                        Color.clear
-                        CreditChartCombinedBar(
-                            standardHeight: CGFloat(standard / maximum) * proxy.size.height,
-                            actualHeight: CGFloat(actual / maximum) * proxy.size.height,
-                            width: 6.25, color: theme.accent,
-                            showsStandard: showsStandard, showsActual: showsActualCredits,
-                            isHovered: hoveredID == bucket.id,
-                            seed: tokenChartSketchSeed(bucket.id)
-                        )
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                    .contentShape(Rectangle())
-                    .onHover { onHover(bucket.id, $0) }
-                    .help(help(for: bucket))
-                }
-            }
-        }
-    }
-}
-
-private struct DailyTokenActivityChart: View {
-    let buckets: [DailyUsageBucket]
-    let hoveredBucket: DailyUsageBucket?
-    let onHover: (DailyUsageBucket?, Bool) -> Void
+private struct TokenActivityChart: View {
+    let buckets: [DashboardUsageBucket]
+    let range: TokenChartRange
+    let hoveredBucketID: DashboardUsageBucket.ID?
+    let onHover: (DashboardUsageBucket.ID, Bool) -> Void
     @Environment(\.displayScale) private var displayScale
     @Environment(\.islandInterfaceLanguage) private var language
     @Environment(\.islandColorTheme) private var theme
 
     var body: some View {
         GeometryReader { proxy in
-            let maximum = max(1, buckets.map(\.tokens).max() ?? 0)
+            let maximum = max(1, buckets.map(\.totalTokens).max() ?? 0)
+            let isHourly = range == .hours48
+            let spacing = isHourly ? IslandLayout.hourlyActivityChartBarSpacing : IslandLayout.activityChartBarSpacing
+            let bucketCount = CGFloat(max(1, buckets.count))
+            let slotWidth = (proxy.size.width - (bucketCount - 1) * spacing) / bucketCount
+            let barWidth = max(0, min(isHourly ? 4.5 : 7, slotWidth))
+            let minimumHeight: CGFloat = isHourly ? 5 : 6
+            let pixel = 1 / max(1, displayScale)
+            let calendar = CodexUsageTimeline.calendar()
 
             ZStack(alignment: .bottom) {
-                Rectangle()
-                    .fill(Color.white.opacity(0.035))
-                    .frame(height: 1 / max(1, displayScale))
+                Rectangle().fill(Color.white.opacity(0.035)).frame(height: pixel)
 
-                HStack(
-                    alignment: .bottom,
-                    spacing: IslandLayout.activityChartBarSpacing
-                ) {
+                HStack(alignment: .bottom, spacing: spacing) {
                     ForEach(buckets) { bucket in
-                        let actualIntensity = Double(max(0, bucket.tokens))
-                            / Double(maximum)
-                        let actualHeight = bucket.tokens == 0
-                            ? 0
-                            : max(6, proxy.size.height * CGFloat(actualIntensity))
-                        let isHovered = hoveredBucket?.id == bucket.id
+                        let color = theme.accent.opacity(hoveredBucketID == bucket.id ? 0.98 : 0.76)
+                        let help = bucketHelp(bucket)
+                        let heights = barHeights(bucket, maximum: maximum, height: proxy.size.height, minimum: minimumHeight)
 
                         ZStack(alignment: .bottom) {
                             Color.clear
 
-                            TokenChartSlimBar(
-                                height: actualHeight,
-                                width: 6.25,
-                                color: theme.accent,
-                                isEmpty: bucket.tokens == 0
-                            )
-                            .opacity(isHovered ? 0.98 : 0.76)
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                        .contentShape(Rectangle())
-                        .onHover { hovering in
-                            onHover(bucket, hovering)
-                        }
-                        .help(
-                            bucketHelp(bucket)
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    private func bucketHelp(_ bucket: DailyUsageBucket) -> String {
-        let date = shortUsageDate(bucket.startDate, language: language)
-        return language.text(
-            "\(date)：实际消耗 \(exactTokenCount(bucket.tokens)) 词元",
-            "\(date): Actual usage \(exactTokenCount(bucket.tokens)) tokens"
-        )
-    }
-}
-
-private struct HourlyTokenActivityChart: View {
-    let buckets: [HourlyUsageBucket]
-    let hoveredBucket: HourlyUsageBucket?
-    let onHover: (HourlyUsageBucket?, Bool) -> Void
-    @Environment(\.displayScale) private var displayScale
-    @Environment(\.islandInterfaceLanguage) private var language
-    @Environment(\.islandColorTheme) private var theme
-
-    var body: some View {
-        GeometryReader { proxy in
-            let maximum = max(1, buckets.map(\.tokens).max() ?? 0)
-
-            ZStack(alignment: .bottom) {
-                Rectangle()
-                    .fill(Color.white.opacity(0.035))
-                    .frame(height: 1 / max(1, displayScale))
-
-                HStack(
-                    alignment: .bottom,
-                    spacing: IslandLayout.hourlyActivityChartBarSpacing
-                ) {
-                    ForEach(buckets) { bucket in
-                        let actualIntensity = Double(max(0, bucket.tokens))
-                            / Double(maximum)
-                        let actualHeight = bucket.tokens == 0
-                            ? 0
-                            : max(5, proxy.size.height * CGFloat(actualIntensity))
-                        let isHovered = hoveredBucket?.id == bucket.id
-                        let isCurrentHour = Calendar.autoupdatingCurrent.isDate(
-                            bucket.hourStart,
-                            equalTo: Date(),
-                            toGranularity: .hour
-                        )
-                        let isMidnight = Calendar.autoupdatingCurrent.component(
-                            .hour,
-                            from: bucket.hourStart
-                        ) == 0
-
-                        ZStack(alignment: .bottom) {
-                            if isMidnight {
+                            if case .hour(let start) = bucket.id, calendar.component(.hour, from: start) == 0 {
                                 Rectangle()
                                     .fill(Color.white.opacity(0.055))
-                                    .frame(width: 1 / max(1, displayScale))
+                                    .frame(width: pixel)
                                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                             }
 
-                            TokenChartSlimBar(
-                                height: actualHeight,
-                                width: isCurrentHour ? 4 : 3.5,
-                                color: theme.accent,
-                                isEmpty: bucket.tokens == 0
-                            )
-                            .opacity(isHovered ? 0.98 : 0.76)
+                            VStack(spacing: 0) {
+                                TokenChartSlimBar(
+                                    height: heights.agy, width: barWidth, color: color, outlined: true,
+                                    joinedEdge: heights.codex > 0 ? .bottom : nil
+                                )
+                                TokenChartSlimBar(
+                                    height: heights.codex, width: barWidth, color: color, outlined: false,
+                                    joinedEdge: heights.agy > 0 ? .top : nil
+                                )
+                            }
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                         .contentShape(Rectangle())
-                        .onHover { hovering in
-                            onHover(bucket, hovering)
-                        }
-                        .help(
-                            hourlyBucketHelp(
-                                bucket,
-                                isCurrentHour: isCurrentHour
-                            )
-                        )
+                        .onHover { onHover(bucket.id, $0) }
+                        .help(help)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(help)
                     }
                 }
             }
         }
     }
 
-    private func hourlyBucketHelp(
-        _ bucket: HourlyUsageBucket,
-        isCurrentHour: Bool
-    ) -> String {
-        let suffix = isCurrentHour
-            ? language.text("（本小时进行中）", " (current hour)")
-            : ""
-        return language.text(
-            "\(hourlyUsageDateText(bucket.hourStart, language: language))：实际消耗 \(exactTokenCount(bucket.tokens)) 词元\(suffix)",
-            "\(hourlyUsageDateText(bucket.hourStart, language: language)): Actual usage \(exactTokenCount(bucket.tokens)) tokens\(suffix)"
-        )
+    private func barHeights(
+        _ bucket: DashboardUsageBucket, maximum: Double, height: CGFloat, minimum: CGFloat
+    ) -> (codex: CGFloat, agy: CGFloat) {
+        let total = bucket.totalTokens
+        guard total > 0 else { return (0, 0) }
+        let stackHeight = max(min(minimum, height), height * CGFloat(total / maximum))
+        let codex = bucket.codexTokens ?? 0
+        guard codex > 0 else { return (0, stackHeight) }
+        guard (bucket.agyCounts?.totalTokens ?? 0) > 0 else { return (stackHeight, 0) }
+
+        // Keep both segments legible within the height of their combined total.
+        let minimumSegment = min(minimum, stackHeight) / 2
+        let split = stackHeight * CGFloat(Double(codex) / total)
+        let codexHeight = min(stackHeight - minimumSegment, max(minimumSegment, split))
+        return (codexHeight, stackHeight - codexHeight)
+    }
+
+    private func bucketHelp(_ bucket: DashboardUsageBucket) -> String {
+        let date = usageBucketDateText(bucket.id, language: language)
+        let codex = bucket.codexTokens.map(exactTokenCount) ?? "—"
+        let agy = bucket.agyCounts.map { exactTokenCount($0.totalTokens) } ?? "—"
+        return "\(date) · codex \(codex) · antigravity \(agy)"
+    }
+}
+
+struct AccountQuotaWindow: View {
+    let title: String
+    let fraction: Double?
+    let detail: String
+    var rounding: FloatingPointRoundingRule = .toNearestOrEven
+
+    var body: some View {
+        let color = quotaRemainingColor(fraction.map { $0 * 100 }, unavailableColor: .clear)
+        let percent = fraction?.formatted(.percent.precision(.fractionLength(0...1)).rounded(rule: rounding)) ?? "—"
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(title)
+                    .font(.system(size: IslandTypography.body, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.56))
+                Spacer(minLength: 0)
+                Text(percent)
+                    .font(.system(size: 21, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(.white.opacity(fraction == nil ? 0.35 : 0.93))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            GeometryReader { geometry in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(.white.opacity(0.09))
+                    Capsule().fill(color).frame(width: geometry.size.width * (fraction ?? 0))
+                }
+            }
+            .frame(height: 7)
+            .accessibilityHidden(true)
+            Text(detail)
+                .font(.system(size: IslandTypography.body, weight: .medium, design: .rounded))
+                .foregroundStyle(.white.opacity(0.48))
+                .lineLimit(1)
+                .minimumScaleFactor(0.82)
+        }
     }
 }
 
 private struct QuotaMetric: View {
-    let window: RateLimitWindow?
-    let plan: CodexSubscriptionPlan?
-    @AppStorage("codexIsland.remainingShowsCredits")
-    private var showsRemainingCredits = false
+    let limits: RateLimitBucket?
     let resetSummary: ResetCreditSummary?
     let onResetHoverChange: (Bool, CGPoint?) -> Void
     @Environment(\.islandInterfaceLanguage) private var language
-    @Environment(\.islandColorTheme) private var theme
+
+    private var window: RateLimitWindow? { limits?.primary ?? limits?.secondary }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                if let resetTimestamp {
-                    Text(
-                        language.text(
-                            "\(resetTimestamp) 重置",
-                            "Resets \(resetTimestamp)"
+        let windows = limits?.displayWindows ?? []
+        let showsMultipleWindows = windows.count > 1
+        return VStack(alignment: .leading, spacing: showsMultipleWindows ? 2 : 4) {
+            summaryLine(showsResetTime: !showsMultipleWindows)
+            if showsMultipleWindows {
+                HStack(alignment: .top, spacing: 14) {
+                    ForEach(windows.indices, id: \.self) { index in
+                        let quota = windows[index]
+                        AccountQuotaWindow(
+                            title: windowTitle(quota) ?? language.text("额度", "Limit"),
+                            fraction: quota.remainingPercent / 100,
+                            detail: resetLabel(quota.resetsAt) ?? language.text("重置时间未知", "Reset time unavailable")
                         )
-                    )
+                    }
+                }
+            } else {
+                singleWindow
+            }
+        }
+        .padding(.leading, IslandLayout.metricCenterGutter)
+        .padding(.vertical, showsMultipleWindows ? 2 : 5)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func summaryLine(showsResetTime: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            if showsResetTime, let reset = resetLabel(window?.resetsAt) {
+                Text(reset)
                     .font(.system(size: IslandTypography.body, weight: .semibold, design: .rounded))
                     .foregroundStyle(.white.opacity(0.30))
-                }
+            }
 
-                if let resetSummary,
-                   resetSummary.availableCount > 0 {
-                    ResetSummaryLine(
-                        summary: resetSummary,
-                        onHoverChange: onResetHoverChange
-                    )
+            if let resetSummary, resetSummary.availableCount > 0 {
+                ResetSummaryLine(summary: resetSummary, onHoverChange: onResetHoverChange)
                     .fixedSize(horizontal: true, vertical: true)
                     .layoutPriority(1)
-                }
-
-                Spacer(minLength: 4)
-
-                if let paceAssessment {
-                    Text(paceLabel(for: paceAssessment.pace))
-                        .font(.system(size: IslandTypography.body, weight: .semibold, design: .rounded))
-                        .foregroundStyle(paceColor(for: paceAssessment.pace))
-                        .lineLimit(1)
-                        .help(paceHelp(for: paceAssessment))
-                        .accessibilityLabel(paceHelp(for: paceAssessment))
-                }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .lineLimit(1)
 
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Spacer(minLength: 4)
+
+            if let paceAssessment {
+                Text(paceLabel(for: paceAssessment.pace))
+                    .font(.system(size: IslandTypography.body, weight: .semibold, design: .rounded))
+                    .foregroundStyle(paceColor(for: paceAssessment.pace))
+                    .lineLimit(1)
+                    .help(paceHelp(for: paceAssessment))
+                    .accessibilityLabel(paceHelp(for: paceAssessment))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .lineLimit(1)
+    }
+
+    private var singleWindow: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(remainingText)
                     .font(.system(size: IslandTypography.display, weight: .semibold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(.white.opacity(0.94))
                     .fixedSize(horizontal: true, vertical: true)
-
-                if showsRemainingCredits {
-                    Text(remainingCreditsDisplay)
-                        .font(.system(size: IslandTypography.emphasized, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(theme.accent)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                        .help(remainingCreditsHelp)
-                        .layoutPriority(1)
+                if let title = windowTitle(window) {
+                    Text(title)
+                        .font(.system(size: IslandTypography.body, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.56))
                 }
-
-                Spacer(minLength: 0)
-                remainingUnitPicker
-                    .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
             }
             .frame(height: 30)
 
@@ -4782,9 +4332,6 @@ private struct QuotaMetric: View {
             }
             .frame(height: 9)
         }
-        .padding(.leading, IslandLayout.metricCenterGutter)
-        .padding(.vertical, 5)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private var remainingText: String {
@@ -4803,77 +4350,19 @@ private struct QuotaMetric: View {
         )
     }
 
-    private var resetTimestamp: String? {
-        guard let date = window?.resetsAt else { return nil }
-        return quotaResetDateText(date, language: language)
-    }
-
-    private var remainingCreditsDisplay: AttributedString {
-        let amount = remainingCreditsText
-        guard !amount.hasPrefix("—") else { return AttributedString(amount) }
-        var prefix = AttributedString("≈ ")
-        prefix.foregroundColor = .white.opacity(0.94)
-        prefix.append(AttributedString(amount))
-        return prefix
-    }
-
-    private var remainingCreditsText: String {
-        guard let credits = CodexDisplayPolicy.remainingCredits(
-            plan: plan, remainingPercent: window?.remainingPercent
-        ) else { return language.text("— 额度点", "— credits") }
-        return localizedCredits(String(format: "%.0f credits", credits), language: language)
-    }
-
-    private var remainingCreditsHelp: String {
-        guard let plan, let allowance = plan.referenceCreditAllowance else {
-            return language.text(
-                "当前套餐没有已确认的额度点参考基准，仍可查看剩余百分比",
-                "No confirmed credit reference allowance for this plan; remaining quota is shown as a percentage"
-            )
+    private func windowTitle(_ window: RateLimitWindow?) -> String? {
+        guard let minutes = window?.windowDurationMinutes, minutes > 0 else { return nil }
+        switch minutes {
+        case 10_080: return language.text("每周", "Weekly")
+        case 300: return language.text("5 小时", "5 hours")
+        default: return language.text("\(minutes) 分钟", "\(minutes) min")
         }
-        let amount = String(format: "%.0f", allowance)
-        return language.text(
-            "按 \(plan.displayName) 参考基准 \(amount) 额度点 × 当前剩余比例估算，并非账户实际余额",
-            "Estimated from the \(plan.displayName) reference allowance of \(amount) credits × remaining quota; not an account balance"
-        )
     }
 
-    private var remainingUnitPicker: some View {
-        HStack(spacing: 0) {
-            remainingUnitButton(language.text("词元", "Tokens"), credits: false)
-            remainingUnitButton(language.text("额度点", "Credits"), credits: true)
-        }
-        .padding(2)
-        .background(alignment: .leading) {
-            Capsule()
-                .fill(theme.accent.opacity(0.16))
-                .frame(width: 39, height: 18)
-                .offset(x: showsRemainingCredits ? 41 : 2)
-        }
-        .background(Capsule().fill(Color.white.opacity(0.06)))
-        .overlay(Capsule().strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5))
-        .fixedSize()
-    }
-
-    private func remainingUnitButton(_ title: String, credits: Bool) -> some View {
-        Button {
-            withAnimation(.easeInOut(duration: 0.18)) {
-                showsRemainingCredits = credits
-            }
-        } label: {
-            Text(title)
-                .font(.system(size: 9, weight: .semibold, design: .rounded))
-                .foregroundStyle(showsRemainingCredits == credits
-                    ? theme.accent
-                    : Color.white.opacity(0.38))
-                .frame(width: 39, height: 18)
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(credits
-            ? language.text("显示剩余额度点", "Show remaining credits")
-            : language.text("显示词元用量", "Show token usage"))
-        .accessibilityAddTraits(showsRemainingCredits == credits ? .isSelected : [])
+    private func resetLabel(_ date: Date?) -> String? {
+        guard let date else { return nil }
+        let timestamp = quotaResetDateText(date, language: language)
+        return language.text("\(timestamp) 重置", "Resets \(timestamp)")
     }
 
     private var paceAssessment: QuotaConsumptionPaceAssessment? {
@@ -5205,29 +4694,93 @@ private struct Hairline: View {
 }
 
 private struct CompactQuotaRing: View {
-    let fraction: CGFloat
-    let color: Color
+    enum Provider { case gpt, gemini }
+    static let geminiAccent = Color(red: 0.73, green: 0.73, blue: 1)
 
-    private let drawingInset: CGFloat = 2
+    let provider: Provider
+    let remainingFraction: Double?
+    let diameter: CGFloat
+    let language: IslandInterfaceLanguage
 
     var body: some View {
+        let fraction = min(1, max(0, remainingFraction ?? 0))
+        let color = quotaRemainingColor(remainingFraction.map { $0 * 100 }, unavailableColor: .clear)
+        let percentage = self.percentage
+        let stroke = diameter >= 22 ? 1.5 : 1.25
+        let fontScale = percentage.count > 3 ? 0.28 : 0.32
+        let labelSize = min(diameter, IslandLayout.compactQuotaLabelDiameter) * fontScale
+        let logoSize = 8 * min(1, diameter / IslandLayout.compactQuotaMaxDiameter)
         ZStack {
             Circle()
-                .inset(by: drawingInset)
-                .stroke(Color.white.opacity(0.11), lineWidth: 1.6)
+                .inset(by: 1)
+                .stroke(remainingFraction == nil ? .white.opacity(0.19) : color.opacity(0.21), lineWidth: stroke)
 
             Circle()
-                .inset(by: drawingInset)
-                .trim(from: 0, to: min(1, max(0, fraction)))
+                .inset(by: 1)
+                .trim(from: 0, to: fraction)
                 .stroke(
                     color,
-                    style: StrokeStyle(lineWidth: 1.8, lineCap: .round)
+                    style: StrokeStyle(lineWidth: stroke, lineCap: .round)
                 )
                 .rotationEffect(.degrees(-90))
+
+            VStack(spacing: 0) {
+                if diameter >= 22 {
+                    switch provider {
+                    case .gpt:
+                        if let logo = AppResources.openAIBlossom {
+                            Image(nsImage: logo)
+                                .resizable()
+                                .renderingMode(.original)
+                                .interpolation(.high)
+                                .scaledToFit()
+                                // The supplied PNG includes transparent padding.
+                                .frame(width: logoSize * 2, height: logoSize * 2)
+                                .offset(y: -1.75)
+                                .frame(width: 8, height: 7)
+                        } else {
+                            Text("GPT")
+                                .font(.system(size: 5.5, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white.opacity(0.66))
+                        }
+                    case .gemini:
+                        Image(systemName: "sparkle")
+                            .font(.system(size: logoSize, weight: .semibold))
+                            .foregroundStyle(Self.geminiAccent)
+                            .offset(y: -1)
+                            .frame(height: 7)
+                    }
+                }
+                Text(percentage)
+                    .font(.system(size: max(1, labelSize), weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(valueColor)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
         }
-        // Keep the visible ring at roughly 14pt while reserving enough room
-        // for the rounded trim caps at cardinal angles such as exactly 50%.
-        .frame(width: 16, height: 16)
+        .frame(width: diameter, height: diameter)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(
+            provider == .gpt
+                ? language.text("GPT 主额度剩余", "GPT primary quota remaining")
+                : language.text("Gemini 每周额度剩余", "Gemini weekly quota remaining")
+        )
+        .accessibilityValue(remainingFraction == nil ? language.text("暂无数据", "Unavailable") : percentage)
+    }
+
+    private var percentage: String {
+        guard let remainingFraction else { return "—" }
+        return remainingFraction.formatted(
+            .percent.precision(.fractionLength(0))
+                .rounded(rule: .toNearestOrAwayFromZero)
+                .locale(Locale(identifier: "en_US_POSIX"))
+        )
+    }
+
+    private var valueColor: Color {
+        guard remainingFraction != nil else { return .white.opacity(0.43) }
+        return provider == .gemini && diameter < 22 ? Self.geminiAccent : .white.opacity(0.93)
     }
 }
 
@@ -5363,64 +4916,31 @@ private func tokenUsageHelp(
         Input: \(exactTokenCount(usage.inputTokens)) (cached: \(exactTokenCount(usage.cachedInputTokens)))
         Output: \(exactTokenCount(usage.outputTokens)) (reasoning: \(exactTokenCount(usage.reasoningOutputTokens)))
         """
-    ) + "\n" + tokenCreditHelp(usage, language: language)
-}
-
-private func tokenCreditHelp(
-    _ usage: ThreadTokenUsage,
-    language: IslandInterfaceLanguage
-) -> String {
-    guard let estimate = usage.creditEstimate else {
-        return language.text(
-            "额度点暂无法估算：历史用量、模型或费率记录不完整。",
-            "Credits estimate unavailable: historical usage, model, or rate information is incomplete."
-        )
-    }
-    var text = language.text(
-        "估算消耗：\(localizedCredits(estimate.displayText, language: language))。按官方费率分别计算普通输入（输入减缓存）、缓存输入和输出，再应用各次调用的速度倍率。输出包含推理词元。此值为订阅内用量估算。",
-        "Estimated usage: \(estimate.displayText). Official rates are applied to uncached input (Input − Cache), cached input, and output with each call's speed multiplier. Output includes reasoning tokens. This estimates included subscription usage."
     )
-    if estimate.assumesStandardTier {
-        text += language.text(
-            " 缺少速度档位的调用按 Standard 估算。",
-            " Calls without a recorded speed are estimated at the Standard rate."
-        )
-    }
-    return text
-}
-
-private func contextWindowValues(
-    _ usage: ThreadTokenUsage?
-) -> (used: Int64, window: Int64)? {
-    guard let used = usage?.contextTokensUsed,
-          let window = usage?.contextWindowTokens,
-          used >= 0,
-          window > 0 else {
-        return nil
-    }
-    return (used, window)
-}
-
-private func contextWindowFraction(_ usage: ThreadTokenUsage?) -> CGFloat? {
-    guard let percent = usage?.contextUsedPercent else { return nil }
-    return CGFloat(percent) / 100
 }
 
 private func contextWindowHelp(
-    _ usage: ThreadTokenUsage?,
-    language: IslandInterfaceLanguage
+    _ usage: ThreadContextUsage?,
+    language: IslandInterfaceLanguage,
+    showsLastCall: Bool = false
 ) -> String {
-    guard let values = contextWindowValues(usage) else {
+    guard let usage else {
         return language.text(
             "上下文窗口：当前会话暂未记录上下文用量",
             "Context window: usage unavailable for this session"
         )
     }
-    let usedPercent = usage?.contextUsedPercent ?? 0
+    let usedPercent = usage.usedPercent
     let remainingPercent = max(0, 100 - usedPercent)
+    if showsLastCall {
+        return language.text(
+            "最近一次模型调用 · 上下文估算已用 \(usedPercent)%（剩余 \(remainingPercent)%），\(compactTokenCount(usage.used)) / \(compactTokenCount(usage.capacity)) 词元",
+            "Latest model call · Estimated context usage \(usedPercent)% (\(remainingPercent)% left), \(compactTokenCount(usage.used)) / \(compactTokenCount(usage.capacity)) tokens"
+        )
+    }
     return language.text(
-        "上下文窗口：已使用 \(usedPercent)%（剩余 \(remainingPercent)%），\(compactTokenCount(values.used)) / \(compactTokenCount(values.window)) 词元",
-        "Context window: \(usedPercent)% used (\(remainingPercent)% left), \(compactTokenCount(values.used)) / \(compactTokenCount(values.window)) tokens used"
+        "上下文窗口：已使用 \(usedPercent)%（剩余 \(remainingPercent)%），\(compactTokenCount(usage.used)) / \(compactTokenCount(usage.capacity)) 词元",
+        "Context window: \(usedPercent)% used (\(remainingPercent)% left), \(compactTokenCount(usage.used)) / \(compactTokenCount(usage.capacity)) tokens used"
     )
 }
 

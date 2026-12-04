@@ -5,11 +5,11 @@ set -euo pipefail
 ROOT_DIR="${0:A:h:h}"
 DIST_DIR="$ROOT_DIR/dist"
 WORK_DIR="$(mktemp -d /tmp/codex-island-package.XXXXXX)"
-APP_DIR="$WORK_DIR/Codex Island.app"
+APP_DIR="$WORK_DIR/x-island.app"
 STAGE_DIR="$WORK_DIR/stage"
-RW_DMG="$WORK_DIR/Codex-Island-rw.dmg"
-BUILT_DMG="$WORK_DIR/Codex-Island.dmg"
-FINAL_DMG="$DIST_DIR/Codex-Island.dmg"
+RW_DMG="$WORK_DIR/x-island-rw.dmg"
+BUILT_DMG="$WORK_DIR/x-island.dmg"
+FINAL_DMG="$DIST_DIR/x-island.dmg"
 DMG_ICON_FILE="$ROOT_DIR/Packaging/CodexIslandDMG.icns"
 DMG_ICON="$WORK_DIR/CodexIsland-dmg-icon.icns"
 ICON_RSRC="$WORK_DIR/CodexIsland-icon.rsrc"
@@ -60,12 +60,12 @@ CODEX_ISLAND_APP_DIR="$APP_DIR" \
     "$ROOT_DIR/scripts/package_app.sh" "$@" >/dev/null
 
 mkdir -p "$STAGE_DIR"
-ditto "$APP_DIR" "$STAGE_DIR/Codex Island.app"
-"$ROOT_DIR/scripts/package_installer.sh" "$STAGE_DIR/Install Codex Island.app" "$@"
+ditto "$APP_DIR" "$STAGE_DIR/x-island.app"
+"$ROOT_DIR/scripts/package_installer.sh" "$STAGE_DIR/Install x-island.app" "$@"
 ln -s /Applications "$STAGE_DIR/Applications"
 
 hdiutil create \
-    -volname "Codex Island" \
+    -volname "x-island" \
     -srcfolder "$STAGE_DIR" \
     -fs HFS+ \
     -format UDRW \
@@ -102,18 +102,18 @@ hdiutil verify "$BUILT_DMG" >/dev/null
 hdiutil attach -readonly -nobrowse -noautoopen \
     -mountpoint "$MOUNT_DIR" "$BUILT_DMG" >/dev/null
 MOUNTED=1
-codesign --verify --deep --strict "$MOUNT_DIR/Codex Island.app"
-"$MOUNT_DIR/Codex Island.app/Contents/MacOS/Codex Island" --check-resources
-codesign --verify --deep --strict "$MOUNT_DIR/Install Codex Island.app"
-"$MOUNT_DIR/Install Codex Island.app/Contents/MacOS/Install Codex Island" --verify-only
+codesign --verify --deep --strict "$MOUNT_DIR/x-island.app"
+codesign --verify --deep --strict "$MOUNT_DIR/Install x-island.app"
+"$MOUNT_DIR/Install x-island.app/Contents/MacOS/Install x-island" --verify-only
+"$MOUNT_DIR/x-island.app/Contents/MacOS/x-island" --check-resources
 [[ "$(readlink "$MOUNT_DIR/Applications")" == /Applications ]]
 detach_image
 
 # Stage the complete copy on the destination volume before atomically replacing
 # the previous DMG. /tmp and this checkout need not be on the same filesystem.
 PUBLISH_DIR="$(mktemp -d "$DIST_DIR/.codex-island-publish.XXXXXX")"
-ditto "$BUILT_DMG" "$PUBLISH_DIR/Codex-Island.dmg"
-python3 - "$PUBLISH_DIR/Codex-Island.dmg" "$FINAL_DMG" <<'PY'
+ditto "$BUILT_DMG" "$PUBLISH_DIR/x-island.dmg"
+python3 - "$PUBLISH_DIR/x-island.dmg" "$FINAL_DMG" <<'PY'
 import os
 import sys
 

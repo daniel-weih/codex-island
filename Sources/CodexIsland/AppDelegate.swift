@@ -35,6 +35,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
+        let installedExecutable = URL(fileURLWithPath: AgyActivity.installedExecutablePath)
+        if Bundle.main.executableURL?.resolvingSymlinksInPath() == installedExecutable.resolvingSymlinksInPath(),
+           let resources = Bundle.main.resourceURL {
+            AgyActivity.upgradeInstalledPlugin(from: resources.appendingPathComponent("AgyActivityPlugin", isDirectory: true))
+        }
+
+        for key in ["remainingShowsCredits", "tokenChartShowsActual", "tokenChartShowsBilled"] {
+            UserDefaults.standard.removeObject(forKey: "codexIsland.\(key)")
+        }
+
         let viewModel = CodexStatusViewModel()
         let configurationService = CodexConfigurationService()
         let navigation = IslandNavigation()
@@ -43,7 +53,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.viewModel = viewModel
         self.panelController = panelController
         self.configurationService = configurationService
-        configurationService.onUpdate = { [weak viewModel] in viewModel?.refresh() }
 
         panelController.start()
         viewModel.start()

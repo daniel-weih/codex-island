@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 
@@ -16,7 +17,10 @@ struct InstallationError: LocalizedError {
 /// update, renamex_np swaps both directories atomically on the same volume.
 struct AppInstaller {
     static let bundleIdentifier = "com.codexisland.app"
-    static let appName = "Codex Island.app"
+    static let executableName = "x-island"
+    static let appName = "\(executableName).app"
+    static let previousExecutableName = "Codex Island"
+    static let previousAppName = "\(previousExecutableName).app"
 
     struct Identity: Equatable {
         let device: dev_t
@@ -29,6 +33,7 @@ struct AppInstaller {
     }
 
     var validate: (URL) throws -> Void = AppInstaller.validatePayload
+    var checkResources: (URL) throws -> Void = AppInstaller.checkPayloadResources
     var stopApplication: (URL) throws -> Void = { _ in }
     var rename: (URL, URL, UInt32) throws -> Void = AppInstaller.renameItem
     var progress: (String) -> Void = { _ in }
@@ -48,6 +53,10 @@ struct AppInstaller {
         progress(InstallerText.choose("正在验证安装包…", "Checking the application…"))
         try validate(source)
         let original = try Self.destinationIdentity(destination)
+        let previous = parent.appendingPathComponent(Self.previousAppName, isDirectory: true)
+        let previousIdentity = original == nil ? try? Self.destinationIdentity(previous) : nil
+        let replacement = previousIdentity == nil ? destination : previous
+        let replacedIdentity = original ?? previousIdentity
         // Compare the whole bundle, not just its version: a damaged resource or a
         // rebuilt app with the same version must still be repaired/replaced.
         if original != nil, fm.contentsEqual(atPath: source.path, andPath: destination.path) {
@@ -77,35 +86,50 @@ struct AppInstaller {
         progress(InstallerText.choose("正在准备新版本…", "Preparing the new version…"))
         try fm.copyItem(at: source, to: candidate)
         try validate(candidate)
+        try checkResources(candidate)
         let newIdentity = try Self.identity(candidate)
 
         progress(InstallerText.choose("正在退出旧版本…", "Closing the installed application…"))
-        try stopApplication(destination)
-        guard try Self.destinationIdentity(destination) == original else {
+        try stopApplication(replacement)
+        guard try Self.destinationIdentity(destination) == original,
+              try Self.destinationIdentity(replacement) == replacedIdentity else {
             throw InstallationError(message: InstallerText.choose(
                 "安装位置已被其他操作更改，请重试。", "The installation changed during this update. Please retry."))
         }
 
         progress(InstallerText.choose("正在安装…", "Installing…"))
-        if let original {
-            try rename(candidate, destination, UInt32(RENAME_SWAP))
+        if let replacedIdentity {
+            try rename(candidate, replacement, UInt32(RENAME_SWAP))
             // The previous app is now at candidate. Never discard it if recovery fails.
             retainBackup = true
+            var installedLocation = replacement
             do {
-                guard try Self.identity(candidate) == original else {
+                guard try Self.identity(candidate) == replacedIdentity else {
                     throw InstallationError(message: InstallerText.choose(
                         "安装位置已被其他操作更改。", "The installation was changed by another operation."))
                 }
-                try validate(destination)
-                guard try Self.identity(destination) == newIdentity else {
+                try validate(replacement)
+                guard try Self.identity(replacement) == newIdentity else {
                     throw InstallationError(message: InstallerText.choose(
                         "安装完成前应用已被移动。", "The application moved before installation finished."))
+                }
+                // Upgrade a previous installation without leaving two app bundles.
+                if replacement != destination {
+                    try rename(replacement, destination, UInt32(RENAME_EXCL))
+                    installedLocation = destination
+                    guard try Self.identity(destination) == newIdentity else {
+                        throw InstallationError(message: InstallerText.choose(
+                            "安装完成前应用已被移动。", "The application moved before installation finished."))
+                    }
                 }
             } catch {
                 let installError = error
                 do {
-                    guard try Self.identity(destination) == newIdentity else { throw installError }
-                    try rename(candidate, destination, UInt32(RENAME_SWAP))
+                    guard try Self.identity(installedLocation) == newIdentity else { throw installError }
+                    if installedLocation != replacement {
+                        try rename(installedLocation, replacement, UInt32(RENAME_EXCL))
+                    }
+                    try rename(candidate, replacement, UInt32(RENAME_SWAP))
                     retainBackup = false
                 } catch {
                     throw InstallationError(message: InstallerText.choose(
@@ -175,22 +199,24 @@ struct AppInstaller {
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno), userInfo: [NSFilePathErrorKey: url.path])
         }
         // Recognize the existing bundle even if its executable needs repair.
-        _ = try bundleExecutable(url, requireExecutable: false)
+        _ = try bundleExecutable(url, requireExecutable: false, acceptingPreviousName: true)
         return Identity(device: info.st_dev, inode: info.st_ino)
     }
 
-    static func bundleExecutable(_ app: URL, requireExecutable: Bool = true) throws -> URL {
+    static func bundleExecutable(_ app: URL, requireExecutable: Bool = true,
+                                 acceptingPreviousName: Bool = false) throws -> URL {
         let values = try app.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
         guard values.isDirectory == true, values.isSymbolicLink != true,
               let data = try? Data(contentsOf: app.appendingPathComponent("Contents/Info.plist")),
               let info = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any],
               info["CFBundleIdentifier"] as? String == bundleIdentifier,
               info["CFBundlePackageType"] as? String == "APPL",
-              info["CFBundleExecutable"] as? String == "Codex Island" else {
+              let name = info["CFBundleExecutable"] as? String,
+              name == executableName || (acceptingPreviousName && name == previousExecutableName) else {
             throw InstallationError(message: InstallerText.choose(
-                "这不是有效的 Codex Island 应用：\n\(app.path)", "This is not a valid Codex Island application:\n\(app.path)"))
+                "这不是有效的 x-island 应用：\n\(app.path)", "This is not a valid x-island application:\n\(app.path)"))
         }
-        let executable = app.appendingPathComponent("Contents/MacOS/Codex Island")
+        let executable = app.appendingPathComponent("Contents/MacOS/\(name)")
         if !requireExecutable { return executable }
         guard FileManager.default.isExecutableFile(atPath: executable.path),
               executable.resolvingSymlinksInPath().path.hasPrefix(app.resolvingSymlinksInPath().path + "/") else {
@@ -201,7 +227,28 @@ struct AppInstaller {
 
     static func validatePayload(_ app: URL) throws {
         let executable = try bundleExecutable(app)
+        let expected = Bundle.main.object(forInfoDictionaryKey: "XIslandPayloadSHA256") as? String
+        try verifyPayloadSHA256(executable, expected: expected)
         try run(URL(fileURLWithPath: "/usr/bin/codesign"), arguments: ["--verify", "--deep", "--strict", app.path])
+    }
+
+    static func verifyPayloadSHA256(_ executable: URL, expected: String?) throws {
+        let mismatch = InstallationError(message: InstallerText.choose(
+            "应用与安装器不属于同一个安装包，请重新下载安装镜像。",
+            "The app does not match this installer. Please download the disk image again."))
+        guard let expected, expected.utf8.count == 64 else { throw mismatch }
+        let file = try FileHandle(forReadingFrom: executable)
+        defer { try? file.close() }
+        var hash = SHA256()
+        while let chunk = try file.read(upToCount: 1_048_576), !chunk.isEmpty {
+            hash.update(data: chunk)
+        }
+        let digest = hash.finalize().map { String(format: "%02x", $0) }.joined()
+        guard digest == expected else { throw mismatch }
+    }
+
+    private static func checkPayloadResources(_ app: URL) throws {
+        let executable = try bundleExecutable(app)
         try run(executable, arguments: ["--check-resources"])
     }
 

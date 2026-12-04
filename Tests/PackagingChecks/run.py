@@ -28,7 +28,7 @@ if command in ("package_app.sh", "package_installer.sh"):
     if failure == "build":
         sys.exit(1)
     app = Path(os.environ["CODEX_ISLAND_APP_DIR"] if command == "package_app.sh" else arguments[0])
-    executable = app / "Contents/MacOS" / ("Codex Island" if command == "package_app.sh" else "Install Codex Island")
+    executable = app / "Contents/MacOS" / ("x-island" if command == "package_app.sh" else "Install x-island")
     executable.parent.mkdir(parents=True)
     executable.write_text("#!/bin/sh\nexit 0\n")
     executable.chmod(0o755)
@@ -46,7 +46,7 @@ elif command == "hdiutil":
         mount.mkdir()
 elif command == "ditto":
     source, target = map(Path, arguments)
-    if failure == "publish" and source.name == "Codex-Island.dmg":
+    if failure == "publish" and source.name == "x-island.dmg":
         target.write_text("incomplete copy")
         sys.exit(1)
     copy(source, target)
@@ -84,7 +84,7 @@ def check(name, *, failure=None, final_directory=False, symlink_dist=False):
             dist.symlink_to(outside, target_is_directory=True)
         else:
             dist.mkdir()
-        final = dist / "Codex-Island.dmg"
+        final = dist / "x-island.dmg"
         if final_directory:
             final.mkdir()
             previous = final / "previous.txt"

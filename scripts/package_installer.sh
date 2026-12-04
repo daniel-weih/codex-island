@@ -26,10 +26,13 @@ swiftc -O -swift-version 5 -parse-as-library \
     "$ROOT_DIR/Packaging/Installer/InstallerLaunchHandoff.swift" \
     "$ROOT_DIR/Packaging/Installer/InstallerDiskImageEjector.swift" \
     "$ROOT_DIR/Packaging/Installer/InstallerMain.swift" \
-    -o "$APP_DIR/Contents/MacOS/Install Codex Island"
-strip -S "$APP_DIR/Contents/MacOS/Install Codex Island"
+    -o "$APP_DIR/Contents/MacOS/Install x-island"
+strip -S "$APP_DIR/Contents/MacOS/Install x-island"
 install -m 644 "$ROOT_DIR/Packaging/CodexIsland.icns" "$APP_DIR/Contents/Resources/CodexIsland.icns"
-python3 - "$ROOT_DIR/Packaging/Info.plist" "$APP_DIR/Contents/Info.plist" <<'PY'
+python3 - "$ROOT_DIR/Packaging/Info.plist" "$APP_DIR/Contents/Info.plist" \
+    "$APP_DIR/../x-island.app/Contents/MacOS/x-island" <<'PY'
+import hashlib
+from pathlib import Path
 import plistlib
 import sys
 
@@ -37,9 +40,9 @@ with open(sys.argv[1], "rb") as stream:
     app = plistlib.load(stream)
 info = {
     "CFBundleDevelopmentRegion": "en",
-    "CFBundleDisplayName": "Install or Update Codex Island",
-    "CFBundleName": "Install Codex Island",
-    "CFBundleExecutable": "Install Codex Island",
+    "CFBundleDisplayName": "Install or Update x-island",
+    "CFBundleName": "Install x-island",
+    "CFBundleExecutable": "Install x-island",
     "CFBundleIdentifier": "com.codexisland.installer",
     "CFBundleIconFile": "CodexIsland.icns",
     "CFBundleInfoDictionaryVersion": "6.0",
@@ -50,13 +53,14 @@ info = {
     "LSUIElement": True,
     "NSHighResolutionCapable": True,
     "NSPrincipalClass": "NSApplication",
+    "XIslandPayloadSHA256": hashlib.sha256(Path(sys.argv[3]).read_bytes()).hexdigest(),
 }
 with open(sys.argv[2], "wb") as stream:
     plistlib.dump(info, stream)
 PY
-printf '%s\n' '"CFBundleDisplayName" = "安装或更新 Codex Island";' \
+printf '%s\n' '"CFBundleDisplayName" = "安装或更新 x-island";' \
     > "$APP_DIR/Contents/Resources/zh_CN.lproj/InfoPlist.strings"
-printf '%s\n' '"CFBundleDisplayName" = "Install or Update Codex Island";' \
+printf '%s\n' '"CFBundleDisplayName" = "Install or Update x-island";' \
     > "$APP_DIR/Contents/Resources/en.lproj/InfoPlist.strings"
 codesign --force --deep --sign - "$APP_DIR"
 codesign --verify --deep --strict "$APP_DIR"

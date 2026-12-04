@@ -34,12 +34,7 @@ enum CodexProbe {
             print("account_daily_buckets=\(usage.dailyUsageBuckets.count)")
 
             if let localPaths = try? CodexDailyTokenUsageReader.discoverLocalUsageRollouts(),
-               let localUsage = try? CodexDailyTokenUsageReader.readRecentHours(
-                from: localPaths,
-                usesChatGPTCredits: account.authType?
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                    .lowercased() == "chatgpt"
-               ) {
+               let localUsage = try? CodexDailyTokenUsageReader.readRecentHours(from: localPaths) {
                 let populatedDays = localUsage.dailyBuckets.filter { $0.tokens > 0 }
                 print("local_daily_buckets=\(populatedDays.count)/\(localUsage.dailyBuckets.count)")
             }

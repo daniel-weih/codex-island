@@ -26,13 +26,6 @@ final class IslandPanelController: NSObject {
         width: IslandLayout.compactFallbackWidth,
         height: IslandLayout.compactFallbackHeight
     )
-    // The controller adds either the physical notch height or the target
-    // screen's measured menu-bar region. expandedBodyHeight excludes both.
-    private let expandedSize = NSSize(
-        width: IslandLayout.expandedWidth,
-        height: IslandLayout.expandedBodyHeight
-    )
-
     private let viewModel: CodexStatusViewModel
     private let navigation: IslandNavigation
     private var subscriptions = Set<AnyCancellable>()
@@ -75,7 +68,8 @@ final class IslandPanelController: NSObject {
                         return false
                     }
                     return IslandScreenshotService.copyPNG(from: contentView)
-                }
+                },
+                readContextPointer: { [weak self] in self?.contextPointer }
             )
         )
         hostingView.sizingOptions = []
@@ -87,11 +81,29 @@ final class IslandPanelController: NSObject {
         panel.onPopoverDismissed = { [weak self] in
             self?.evaluatePointerPosition(forceHoverUpdate: true)
         }
-        navigation.$page.removeDuplicates().sink { [weak self] _ in
-            // Published emits before the new value is installed. Update input
-            // handling after SwiftUI finishes the page change.
-            DispatchQueue.main.async { self?.updatePageInteraction() }
-        }.store(in: &subscriptions)
+        navigation.$page
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in
+                // Published emits before the new value is installed.
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.viewModel.isExpanded else { return }
+                    self.reposition(animated: true)
+                    self.updatePageInteraction()
+                }
+            }
+            .store(in: &subscriptions)
+
+        navigation.$isActivityChartExpanded
+            .dropFirst()
+            .sink { [weak self] _ in
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.viewModel.isExpanded, self.navigation.page == .dashboard else { return }
+                    // Chart disclosure changes only the space below the accounts.
+                    self.reposition(animated: false)
+                }
+            }
+            .store(in: &subscriptions)
 
         for name in [NSMenu.didBeginTrackingNotification, NSMenu.didEndTrackingNotification] {
             menuObservers.append(NotificationCenter.default.addObserver(
@@ -419,8 +431,10 @@ final class IslandPanelController: NSObject {
     private func size(for screen: NSScreen, topRegionHeight: CGFloat) -> NSSize {
         if viewModel.isExpanded {
             return NSSize(
-                width: min(expandedSize.width, screen.visibleFrame.width - 24),
-                height: expandedSize.height
+                width: min(IslandLayout.expandedWidth, screen.visibleFrame.width - 24),
+                height: IslandLayout.expandedBodyHeight(
+                    for: navigation.page, isActivityChartExpanded: navigation.isActivityChartExpanded
+                )
                     + IslandLayout.expandedHeaderHeight(
                         forTopRegionHeight: topRegionHeight
                     )
@@ -505,6 +519,17 @@ final class IslandPanelController: NSObject {
         let isInsideNotch = preferredScreen().flatMap(notchRect)?.contains(mouse) == true
         let isInsidePanel = panel.isVisible && panel.frame.contains(mouse)
         return isInsideNotch || isInsidePanel
+    }
+
+    private var contextPointer: CGPoint? {
+        let frame = panel.frame
+        let mouse = NSEvent.mouseLocation
+        let yFromBottom = mouse.y - frame.minY
+        let bottom = IslandLayout.expandedBottomPadding
+        guard panel.isVisible, frame.contains(mouse),
+              yFromBottom >= bottom,
+              yFromBottom < bottom + IslandLayout.recentConversationsHeight else { return nil }
+        return CGPoint(x: mouse.x - frame.minX, y: frame.maxY - mouse.y)
     }
 
     private func notchRect(on screen: NSScreen) -> NSRect? {

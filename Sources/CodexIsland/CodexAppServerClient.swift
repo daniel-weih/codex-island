@@ -75,7 +75,7 @@ final class CodexAppServerClient: @unchecked Sendable {
     /// normal asynchronous stop path cannot rely on its delayed SIGKILL after
     /// the parent process has already exited.
     static func shutdownAll() {
-        AppServerProcesses.shared.shutdown()
+        IslandChildProcesses.shared.shutdown()
     }
 
     init(clientName: String = "codex_island") {
@@ -108,7 +108,7 @@ final class CodexAppServerClient: @unchecked Sendable {
                         params: [
                             "clientInfo": [
                                 "name": self.clientName,
-                                "title": "Codex Island",
+                                "title": "x-island",
                                 "version": "0.1.0"
                             ]
                         ],
@@ -234,14 +234,14 @@ final class CodexAppServerClient: @unchecked Sendable {
         }
 
         process.terminationHandler = { [weak self] process in
-            AppServerProcesses.shared.didExit(process)
+            IslandChildProcesses.shared.didExit(process)
             self?.queue.async {
                 self?.handleTerminationLocked(process)
             }
         }
 
         do {
-            try AppServerProcesses.shared.launch(process)
+            try IslandChildProcesses.shared.launch(process)
         } catch {
             output.fileHandleForReading.readabilityHandler = nil
             standardError.fileHandleForReading.readabilityHandler = nil
@@ -461,7 +461,7 @@ final class CodexAppServerClient: @unchecked Sendable {
 
     private func terminateProcessLocked() {
         guard let process else { return }
-        AppServerProcesses.shared.terminate(process)
+        IslandChildProcesses.shared.terminate(process)
     }
 
     private func dispatchConnectionChanged(_ connected: Bool, _ message: String?) {
@@ -475,7 +475,7 @@ final class CodexAppServerClient: @unchecked Sendable {
 /// Owns both active connections and children still in their termination grace
 /// period. Only processes launched here are ever signalled; an application
 /// exit closes registration before waiting, so queued starts cannot escape it.
-private final class AppServerProcesses: @unchecked Sendable {
+final class IslandChildProcesses: @unchecked Sendable {
     private final class Child {
         let process: Process
         let group: pid_t?
@@ -499,7 +499,7 @@ private final class AppServerProcesses: @unchecked Sendable {
         }
     }
 
-    static let shared = AppServerProcesses()
+    static let shared = IslandChildProcesses()
     private let lock = NSLock()
     private var processes: [ObjectIdentifier: Child] = [:]
     private var isShuttingDown = false

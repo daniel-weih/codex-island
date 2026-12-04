@@ -22,7 +22,7 @@ for version, parent in enumerate(["old", "installed"], start=1):
     (macos / "Probe").chmod(0o755)
     (app / "Contents/Info.plist").write_bytes(plistlib.dumps({
         "CFBundleIdentifier": identifier,
-        "CFBundleName": "Codex Island Installer Launch Check",
+        "CFBundleName": "x-island Installer Launch Check",
         "CFBundleExecutable": "Probe",
         "CFBundlePackageType": "APPL",
         "CFBundleVersion": str(version),

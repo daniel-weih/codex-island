@@ -6,8 +6,11 @@ enum CodexResourceProbe {
     static func run() -> Int32 {
         var missing: [String] = []
         let resources = AppResources.shared
-        if CodexCreditConfiguration.load(resources: resources) == nil {
-            missing.append("CodexCreditRates.json")
+        if CodexModelConfiguration.load(resources: resources) == nil {
+            missing.append("ModelTokenPrices.json")
+        }
+        if AppResources.openAIBlossom == nil {
+            missing.append("\(AppResources.openAIBlossomName).png")
         }
         for theme in IslandColorTheme.allCases {
             if let name = theme.watermarkResourceName, resources.image(named: name) == nil {

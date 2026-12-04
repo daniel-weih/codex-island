@@ -16,16 +16,16 @@ enum InstalledApplication {
         }
         guard applications.allSatisfy(\.isTerminated) else {
             throw InstallationError(message: InstallerText.choose(
-                "Codex Island 尚未退出，现有版本已保留。请稍后重试。",
-                "Codex Island has not quit. The installed version is unchanged. Please retry shortly."))
+                "x-island 尚未退出，现有版本已保留。请稍后重试。",
+                "x-island has not quit. The installed version is unchanged. Please retry shortly."))
         }
     }
 
     static func open(at destination: URL, completion: @escaping (NSRunningApplication?, Error?) -> Void) {
         guard destination.isFileURL, FileManager.default.fileExists(atPath: destination.path) else {
             completion(nil, InstallationError(message: InstallerText.choose(
-                "找不到刚安装的 Codex Island，请重新安装。",
-                "The installed Codex Island could not be found. Please install it again.")))
+                "找不到刚安装的 x-island，请重新安装。",
+                "The installed x-island could not be found. Please install it again.")))
             return
         }
         let configuration = NSWorkspace.OpenConfiguration()
@@ -48,7 +48,7 @@ enum InstalledApplication {
               applicationURL.standardizedFileURL.resolvingSymlinksInPath()
                 == destination.standardizedFileURL.resolvingSymlinksInPath() else {
             return InstallationError(message: InstallerText.choose(
-                "未能正常打开刚安装的 Codex Island。", "The newly installed Codex Island could not be opened."))
+                "未能正常打开刚安装的 x-island。", "The newly installed x-island could not be opened."))
         }
         return nil
     }

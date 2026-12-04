@@ -1,18 +1,16 @@
-# Codex Island
+# x-island
 
 **English** | [简体中文](README.zh-CN.md)
 
-Codex Island is a floating status island for the top of macOS. It stays compact by default and expands on hover to show Codex account limits, profile identity, lifetime and recent token activity, actual token usage and included subscription usage estimates, plus the source, compact model name, reasoning effort, speed tier, and cumulative token usage of the three most recent threads.
+x-island is a floating status island for Codex and Antigravity on macOS. It stays compact by default and expands on hover to show account limits, token usage, and recent sessions with their models, reasoning effort, and context usage.
 
-Account details, usage, and the thread index come from read-only endpoints exposed by the local `codex app-server`. Per-thread configuration comes from the latest `thread_settings_applied` event in that thread's local rollout. The profile name and avatar are fetched on demand from the Profile endpoint used by the Codex App; the authentication token is retained only in memory for the duration of the request and is never written to disk or logs. Codex Island does not parse message bodies or call endpoints that consume reset credits.
+Codex account details, usage, and the thread index come from read-only endpoints exposed by the local `codex app-server`. Per-thread configuration comes from the latest `thread_settings_applied` event in that thread's local rollout. The profile name and avatar are fetched on demand from the Profile endpoint used by the Codex App. The authentication token stays in memory for the request and is never written to disk or logs. x-island does not parse message bodies or call endpoints that consume reset credits.
 
-## Automatic model and credit configuration
+## Automatic model data updates
 
-Open **Models & credit configuration → Configure** in island settings. The app reads the official credit rates, local Codex `model/list` catalog, and Artificial Analysis (AA) scores without calling a model or consuming credits. Automatic updates default to every **7 days**, adjustable from 1 to 365 days, with an **Update now** action. The app checks at launch, on wake, and once a minute while running. A failed scheduled refresh starts the next configured interval, which survives a restart. An early manual refresh starts a new interval on success and preserves the existing schedule on failure.
+Open **Model scores & prices** in the island. The app reads standard USD API prices from OpenAI and Google, the local Codex `model/list` catalog, and Artificial Analysis (AA) scores without calling a model. In island settings, you can change the default **7 days** to any interval from 1 to 365 days or select **Refresh now**. The app checks at launch, on wake, and once a minute while running. A failed scheduled refresh starts the next configured interval, which survives a restart. An early manual refresh starts a new interval on success and preserves the existing schedule on failure.
 
-The writable configuration is `~/Library/Application Support/CodexIsland/CodexConfiguration.json`. It stores model capabilities, token rates, speed multipliers, project subscription estimates, update timestamps, and the interval. Updates are validated and written atomically, then applied to credit calculations without restarting. Pricing and catalog updates can succeed independently. The model list only shows entries from the signed-in account’s Codex catalog; Fast rows also require an advertised Fast/priority tier. Pricing-page entries alone never establish model availability. Previously imported entries outside both the observed Codex model IDs and bundled historical reference models are removed on upgrade; user subscription estimates and the interval are preserved. The bundled JSON provides first-run prices and fills missing rates when upgrading. If an official pricing refresh fails, the app retains the last valid prices and their update time. Retired models retain their dated reference rates for historical logs. Unknown rates remain unavailable.
-
-Subscription allowance estimates are project reference values, not official account balances. Click the Plus amount in the settings allowance card to edit the baseline (default 1250) in a popover with a live Pro allowance preview, then click Save or press Return to apply and persist the change immediately without restarting. Alternatively, quit the app, edit `subscriptionEstimates.plus.credits`, and reopen it. `subscriptionMultipliers` defines Pro 100 / 200 / 500 as 10 / 20 / 50 times Plus; Pro allowances are derived rather than stored separately. Upgrading an old configuration preserves a custom Plus baseline and migrates Pro multipliers. Automatic pricing refresh preserves the manual baseline. Actual remaining percentages still come from the account API.
+The writable configuration in `~/Library/Application Support/CodexIsland/CodexConfiguration.json` stores the model catalog, official rates, AA scores, and the refresh schedule. Model availability comes from the account’s Codex catalog. Bundled rates provide defaults on first launch and fill gaps on upgrade. Failed refreshes retain the last valid data.
 
 The former reset-announcement analysis feature has been removed. The dashboard still displays the account API’s next reset time and available reset credits; configuration updates do not create analysis threads.
 
@@ -22,42 +20,21 @@ The former reset-announcement analysis feature has been removed. The dashboard s
 
 | Idle | Consuming tokens |
 | :---: | :---: |
-| ![Codex Island compact state](docs/images/ui/compact.png) | ![Codex Island token consumption animation](docs/images/ui/compact-consuming.png) |
+| ![x-island compact state](docs/images/ui/compact.png) | ![x-island token consumption animation](docs/images/ui/compact-consuming.png) |
 
 ### Expanded
 
-Tokens mode:
+![x-island expanded dashboard](docs/images/ui/dashboard.en.png)
 
-![Codex Island expanded dashboard](docs/images/ui/dashboard.en.png)
-
-Credits mode:
-
-![Codex Island credits dashboard](docs/images/ui/dashboard-credits.en.png)
-
-> These screenshots are generated by the built-in offscreen preview renderer. Limits, token counts, plan, dates, and thread content shown in them are demonstration data. Token mode shows actual usage and the remaining quota percentage. Credits mode also shows an estimated credit balance. See [calculation details and sources](docs/token-estimate.md).
+> The built-in offscreen renderer uses demonstration data for limits, usage, plans, dates, and conversations.
 
 ### Settings
 
-![Codex Island settings panel](docs/images/ui/settings.en.png)
+![x-island settings panel](docs/images/ui/settings.en.png)
 
-## Tokens and Credits
+## Token usage
 
-The Tokens / Credits switch controls the remaining-usage display, the 30-day / 48-hour charts, and cumulative usage in the session list. Chart and session credit amounts use one decimal place, with zero shown as `0`; the estimated remaining balance uses whole credits.
-
-- **Tokens:** The actual number of tokens processed. The number in parentheses estimates included subscription usage for local calls and follows the selected theme.
-- **Credits:** An estimate of included subscription usage based on each call’s model and speed tier. Uncached input, cached input, and output have separate rates. Output includes reasoning tokens.
-- **Standard / ⚡ Actual:** Both series estimate included subscription usage. Standard uses Standard speed, and Actual uses the recorded speed tier. For Standard usage of 100 at 2.5×, Actual is 250 and the additional usage is 150. The solid bar shows Standard and the outline shows Actual. Each series can be toggled independently.
-- **Local scope:** Chart and session credits are calculated from this computer’s logs. Account token totals can include other computers and need not match. `≥` marks a priced subtotal when some local calls cannot be priced; `—` indicates missing details.
-- **Remaining credits:** Plus is the single configurable baseline, defaulting to 1,250. Pro 100 / 200 / 500 use 10 / 20 / 50 times Plus: 12,500 / 25,000 / 62,500, multiplied by the remaining primary-quota percentage. For example, Pro 200 at 97% displays `≈ 24250 credits`. Badges follow the subscription enum (`prolite` → Pro 100, `pro` → Pro 200, `promax` → Pro 500). These are project-defined estimates, not account API balances. Other unconfigured plans display `—` while retaining the quota percentage.
-
-Session hover cards show “TOTAL USAGE,” with the selected measure first and the other measure in parentheses. Tokens and credits both follow the selected theme, including credit balances, charts, legends, and the mode switch. See [calculation details and sources](docs/token-estimate.md).
-
-The bundled configuration records the verification date for each rate and retains historical rates for older models.
-
-- [Model credit rates](https://learn.chatgpt.com/docs/pricing#token-rates): separate rates per million uncached input, cached input, and output tokens. GPT-6.1 Terra uses **25 / 1.25 / 125 credits**, half of GPT-6.1 Sol's **50 / 2.5 / 250** for each token category. GPT-6 Sol uses **50 / 5 / 250**.
-- For included subscription usage, GPT-6.2 Astra and Sol use **2×** at Fast and **6×** at Ultrafast. GPT-6 Astra and GPT-6.1 Sol use **8×** at Ultrafast. Purchased credits, Enterprise pay-as-you-go, and API-key billing follow their own rates. [Official speed multipliers](https://learn.chatgpt.com/docs/pricing#speed-multipliers)
-
-When a session switches models or speed tiers, the app estimates each call using its recorded settings and sums the results. The formula is `credits = Σ[(uncached input × input rate + cached input × cache rate + output × output rate) / 1,000,000 × call multiplier]`. Rates and speed multipliers are maintained in [`CodexCreditRates.json`](Sources/CodexIsland/Resources/CodexCreditRates.json), bundled with the app. Runtime pricing comes from the automatically updated `CodexConfiguration.json`; calculation logic remains in Swift. If both bundled and local configurations are invalid or missing, credits remain unavailable.
+The header’s daily total combines local Codex and AGY usage. Expand **Usage** to see a shared 30-day or 48-hour chart. Each bar shows Codex as the solid base and AGY as the hollow segment above it. Hover over a bar to see both counts for that time. Hover over a Codex session’s total to see its input, cached input, output, and reasoning counts. [Usage details and pricing sources](docs/token-estimate.md)
 
 ## Install and Run
 
@@ -73,8 +50,8 @@ Requirements: macOS 13 or later, the Swift 6 toolchain, and an installed and aut
 Clone the repository for the first time:
 
 ```bash
-git clone https://github.com/daniel-weih/codex-island.git
-cd codex-island
+git clone https://github.com/daniel-weih/x-island.git
+cd x-island
 ```
 
 If you already have a clone, update it first:
@@ -86,26 +63,26 @@ git pull --ff-only
 Run directly:
 
 ```bash
-swift run
+swift run x-island
 ```
 
 Package an `.app`:
 
 ```bash
 ./scripts/package_app.sh
-open "dist/Codex Island.app"
+open "dist/x-island.app"
 ```
 
 Package the app, DMG, and mounted-volume icon:
 
 ```bash
 ./scripts/package_dmg.sh
-open "dist/Codex-Island.dmg"
+open "dist/x-island.dmg"
 ```
 
 After a successful DMG build and validation, `dist` keeps only DMG files. The temporary build, staging app, previews, and other non-DMG output are removed; the packaging workspace is cleaned on success or failure. Both packaging scripts forward arguments such as `--sdk /path/to/MacOSX.sdk` to `swift build`.
 
-In newly built disk images, double-click **Install Codex Island** to install or update the app in Applications. It validates the new app, quits the installed version, replaces it atomically, and opens it again. Account data and preferences are preserved. If validation or replacement fails, the previous app is kept or restored. This also avoids Finder's intermittent duplicate-name error when replacing an app by dragging it. The Applications shortcut remains available for manual installation.
+In newly built disk images, double-click **Install x-island** to install or update the app in Applications. It validates the new app, quits the installed version, replaces it atomically, and opens it again. Account data and preferences are preserved. If validation or replacement fails, the previous app is kept or restored. This also avoids Finder's intermittent duplicate-name error when replacing an app by dragging it. The Applications shortcut remains available for manual installation.
 
 After installation and opening the app, the installer exits and automatically ejects its source DMG without adding a Dock icon. Opening the same installer again only opens the installed app when its contents already match; it does not reinstall or restart that app. The image stays mounted if installation or opening the app fails, and it is never forcibly ejected while another program is using it.
 
@@ -114,13 +91,25 @@ If a release needs to be retried, push a `release/<tag>` branch. The workflow st
 
 ### Download the DMG (Alternative)
 
-**[Download Codex Island DMG](https://github.com/daniel-weih/codex-island/releases/latest/download/Codex-Island.dmg)**
+**[Download DMG](https://github.com/daniel-weih/x-island/releases/latest)**
 
 The latest published DMG supports Apple Silicon Macs running macOS 13 or later. The package uses an ad-hoc signature. If macOS blocks the first launch, Control-click the app in Finder and choose **Open**.
 
 ### Launch at Login
 
-Launch at login can be enabled in Codex Island settings and is disabled by default. Once enabled, the app writes only its own launch agent under the current user's `~/Library/LaunchAgents/` directory and starts automatically from the next macOS login. The launch agent starts Codex Island directly, so macOS does not identify the background item as the generic `open` command. Legacy launch items are migrated automatically while preserving the enabled state. This mechanism requires neither an Apple Developer certificate nor administrator privileges. Turning it off removes only the Codex Island launch agent and does not affect other login items.
+Launch at login can be enabled in x-island settings and is disabled by default. Once enabled, the app writes only its own launch agent under the current user's `~/Library/LaunchAgents/` directory and starts automatically from the next macOS login. The launch agent starts x-island directly, so macOS does not identify the background item as the generic `open` command. Legacy launch items are migrated automatically while preserving the enabled state. This mechanism requires neither an Apple Developer certificate nor administrator privileges. Turning it off removes only the x-island launch agent and does not affect other login items.
+
+### AGY activity
+
+For first-time setup, register the bundled Antigravity CLI plugin after installing x-island in Applications. On upgrade, x-island updates the previous bundled activity hook and plugin display name when it starts.
+
+```bash
+agy plugin install "/Applications/x-island.app/Contents/Resources/AgyActivityPlugin"
+```
+
+Start a new AGY session to load the plugin. The status dot pulses while Codex or AGY is executing a turn. The plugin writes only temporary local activity markers.
+
+Codex and AGY sessions share the dashboard list. Active sessions appear first, and recent sessions are ordered by last update. Scroll to see the rest of the list.
 
 ### Development and Validation
 
@@ -130,7 +119,7 @@ If `codex` is not in a common executable path, specify it explicitly:
 CODEX_CLI_PATH=/path/to/codex swift run
 ```
 
-Run the offline checks for resources, installation, parsing and credit calculations, screenshots, configuration refresh and migration, runtime behavior, and packaging:
+Run the offline checks for resources, installation, parsing, screenshots, configuration refresh and migration, runtime behavior, and packaging:
 
 ```bash
 ./scripts/test.sh
@@ -155,13 +144,13 @@ Packaging also runs `--check-resources` on the built app to decode its bundled i
 Probe the local App Server connection in read-only mode (without printing tokens, email addresses, or thread content):
 
 ```bash
-swift run CodexIsland --probe
+swift run x-island --probe
 ```
 
 Render the offscreen preview matrix for compact and expanded states, hover cards, narrow layouts, notchless displays, 1x/2x scales, and data-boundary cases:
 
 ```bash
-swift run CodexIsland --render-preview dist/previews
+swift run x-island --render-preview dist/previews
 ```
 
 ## Features
@@ -169,18 +158,18 @@ swift run CodexIsland --render-preview dist/previews
 - A centered, borderless floating panel visible across all Spaces, adapted for both notched Mac displays and standard external displays
 - Automatic expansion when the pointer enters the physical notch area, followed by automatic collapse after the pointer leaves both the notch and expanded panel
 - Today's token increase across all locally triggered model calls in the left side of the compact island; while tokens are being consumed continuously, particles flow from the notch toward the daily-token total; the status dot is green while any thread is running and gray otherwise
-- Remaining primary rate-limit percentage, next reset time, reset-relative usage pace, and an estimated remaining balance in Credits mode
-- Switchable Tokens / Credits display, linked to daily/hourly charts and session totals; credits are calculated from local logs, with Standard cost and Actual total cost shown separately
+- Remaining primary rate-limit percentage, next reset time, and reset-relative usage pace
 - Available reset credits from `rateLimitResetCredits.availableCount`, with all expiration times available on hover
-- Profile avatar and name, lifetime account tokens, and switchable charts for the latest 30 calendar days or previous 48 hours; Tokens mode shows actual tokens; Credits mode can show Standard cost, Actual cost, or both, with hover explanations
-- Activation of the Codex App by clicking any non-thread area in the expanded island; the top-right actions can copy a transparent rounded PNG, open Codex settings, open Island settings, or quit the app
+- Profile avatar and name, lifetime account tokens, and a shared Codex and AGY usage chart for the latest 30 calendar days or 48 hours
+- Activation of the Codex App by clicking a non-thread area in the expanded island; the top-right actions copy a screenshot, open model scores and prices, open x-island settings, or quit x-island
 - Settings for status animation, token-consumption animation, task-completion sound, color theme, interface language, target display, and launch at login; the completion sound and launch at login are disabled by default; target display defaults to automatic and can be pinned to the built-in display or any connected external display, with temporary fallback after disconnection and automatic restoration after reconnection
 - The Background switch beside the color themes defaults to on and is saved independently, so any theme can keep its colors without showing the background image.
-- Codex account plan plus the source, compact model name (for example `5.6-Sol`), reasoning effort, and speed tier of the three most recent CLI/App threads, with running threads prioritized
+- Codex account plan, plus the compact model name (for example `5.6-Sol`), reasoning effort, and speed tier for recent Codex sessions. Running sessions appear first, with GPT and Gemini logos identifying the provider.
 - Near-real-time execution state for the three most recent threads: running, idle, interrupted, or failed
 - Cumulative token usage for the three most recent threads, with input, cached-input, output, and reasoning-output details on hover
 - Opening a thread in the Codex App by clicking its row through the official `codex://threads/<thread-id>` deep link
-- Thread list and execution state refresh every second, limits every 60 seconds, and account statistics every 5 minutes; there is no menu bar icon or manual-show entry point
+- Thread list and execution state refresh every second, and limits and account statistics refresh every 5 minutes; there is no menu bar icon or manual-show entry point
+- Expanding the island also refreshes limits if at least 1 minute has passed since the last refresh
 
 > Execution state is derived from local rollout lifecycle events written by both the CLI and App, and normally updates within one second. If a Codex process exits abnormally without writing a terminal event, an unclosed task with no activity for an extended period is downgraded to **Unknown** instead of being reported as running indefinitely.
 
@@ -193,13 +182,15 @@ The app launches a local `codex app-server` child process over stdio. After `ini
 - `account/usage/read`
 - `thread/list`
 
-Configuration refresh also reads `https://learn.chatgpt.com/docs/pricing.md` and opens a separate, short-lived App Server connection for paginated `model/list` requests. It closes that connection after the refresh and never starts model inference.
+Configuration refresh reads pricing from `developers.openai.com` and `aistudio.google.com`, and model scores from `artificialanalysis.ai`. It uses a separate, short-lived local App Server connection for paginated `model/list` requests. It closes that connection after the refresh and never starts model inference.
 
-All business-data calls are read-only. To obtain the Codex App profile name and avatar, Codex Island temporarily requests the current token from the local App Server through `getAuthStatus`, then calls the `/wham/profiles/me` endpoint used by the Codex App. The network session uses an ephemeral configuration with no cookies or disk cache; after a 401 response, the token is refreshed and the request is retried at most once. This Profile endpoint is not a public contract. If it fails, the UI falls back to **Codex User** and an initial-letter placeholder without reading the local account name or system avatar, and limits, usage, and thread status remain unaffected.
+All business-data calls are read-only. To obtain the Codex App profile name and avatar, x-island temporarily requests the current token from the local App Server through `getAuthStatus`, then calls the `/wham/profiles/me` endpoint used by the Codex App. The network session uses an ephemeral configuration with no cookies or disk cache; after a 401 response, the token is refreshed and the request is retried at most once. This Profile endpoint is not a public contract. If it fails, the UI falls back to **Codex User** and an initial-letter placeholder without reading the local account name or system avatar, and limits, usage, and thread status remain unaffected.
 
-Codex Island also discovers local CLI/App threads, forks, and sub-agents read-only under `$CODEX_HOME/sessions` and `$CODEX_HOME/archived_sessions`, then scans the corresponding `.jsonl` files. Recent threads are labeled `TUI` or `APP` using the `source` returned by `thread/list`; only model settings, timestamped cumulative `token_count` values, and the `task_started`, `task_complete`, `turn_aborted`, and `error` lifecycle events are extracted. Today's and hourly 48-hour usage is calculated from positive deltas after each model call, so repeated notifications are not double-counted. Token charts always use actual counts. The documented speed multipliers apply to estimates of included ChatGPT subscription usage. A call needs a documented model rate and an applicable speed multiplier. Forks begin contributing at their own `session_meta` creation time, while sub-agents begin at their first `inter_agent_communication_metadata` activity boundary, avoiding parent history copied with rewritten timestamps.
+x-island also discovers local CLI/App threads, forks, and sub-agents read-only under `$CODEX_HOME/sessions` and `$CODEX_HOME/archived_sessions`, then scans the corresponding `.jsonl` files. It extracts model settings, timestamped cumulative `token_count` values, and the `task_started`, `task_complete`, `turn_aborted`, and `error` lifecycle events. Today's and hourly 48-hour usage is calculated from positive deltas after each model call, so repeated notifications are not double-counted. Token charts always use actual counts. Forks begin contributing at their own `session_meta` creation time, while sub-agents begin at their first `inter_agent_communication_metadata` activity boundary, avoiding parent history copied with rewritten timestamps.
 
-Local rollout parsing uses a rolling in-memory cache: unchanged files only require a metadata check, appended files are parsed from the previous end offset, and hour/day boundaries trim expired buckets without rescanning the previous 30 days. Today's bar and compact total use this live local result, while earlier days continue to use the account daily summary. The recent-thread list, execution state, cumulative tokens, and hourly usage refresh every second; the complete local thread index refreshes every 15 seconds; limits refresh every 60 seconds; account statistics use a 5-minute cache; and profile identity uses a 15-minute cache. A pricing update invalidates the credit caches so local historical usage is re-estimated with the active rates and each call’s recorded model and speed tier. Rate versions are not stored by call date. Child processes exit together with the app.
+Local rollout parsing uses a rolling in-memory cache: unchanged files only require a metadata check, appended files are parsed from the previous end offset, and hour/day boundaries trim expired buckets without rescanning the previous 30 days. Codex usage uses local records for today and combines account history with local records for earlier days. The recent-thread list, execution state, cumulative tokens, and hourly usage refresh every second; the complete local thread index refreshes every 15 seconds; limits are polled every 5 minutes; account statistics use a 5-minute cache; and profile identity uses a 15-minute cache. Child processes exit together with the app.
+
+For Antigravity, x-island reads account information and quota windows through the installed `agy` CLI. It reads the status line first and falls back to `agy usage --json` for quotas. Token counts come from local transcript logs under `~/.gemini/antigravity-cli/brain`, session titles from `conversation_summaries.db`, and context usage from the local `conversations` databases. The optional activity plugin writes temporary session markers under `~/Library/Caches/CodexIsland/agy-activity`. On upgrade, x-island updates the bundled hook and display name of the installed plugin while preserving its registration and custom commands.
 
 ## Third-party Assets
 

@@ -11,8 +11,8 @@ if [[ -n "${CODEX_ISLAND_BUILD_DIR:-}" ]]; then
 fi
 swift build "${BUILD_ARGS[@]}" >&2
 BIN_DIR="$(swift build "${BUILD_ARGS[@]}" --show-bin-path)"
-APP_DIR="${CODEX_ISLAND_APP_DIR:-$ROOT_DIR/dist/Codex Island.app}"
-RESOURCE_BUNDLE="$BIN_DIR/CodexIsland_CodexIsland.bundle"
+APP_DIR="${CODEX_ISLAND_APP_DIR:-$ROOT_DIR/dist/x-island.app}"
+RESOURCE_BUNDLE="$BIN_DIR/x-island_CodexIsland.bundle"
 
 if [[ ! -d "$RESOURCE_BUNDLE" ]]; then
     echo "Missing SwiftPM resource bundle: $RESOURCE_BUNDLE" >&2
@@ -22,17 +22,22 @@ fi
 rm -rf "$APP_DIR"
 mkdir -p "$APP_DIR/Contents/MacOS"
 mkdir -p "$APP_DIR/Contents/Resources"
-install -m 755 "$BIN_DIR/CodexIsland" "$APP_DIR/Contents/MacOS/Codex Island"
+install -m 755 "$BIN_DIR/x-island" "$APP_DIR/Contents/MacOS/x-island"
 install -m 644 "$ROOT_DIR/Packaging/Info.plist" "$APP_DIR/Contents/Info.plist"
 install -m 644 "$ROOT_DIR/Packaging/CodexIsland.icns" "$APP_DIR/Contents/Resources/CodexIsland.icns"
+install -m 644 "$ROOT_DIR/THIRD_PARTY_NOTICES.md" "$APP_DIR/Contents/Resources/THIRD_PARTY_NOTICES.md"
+mkdir -p "$APP_DIR/Contents/Resources/ThirdPartyLicenses"
+install -m 644 "$ROOT_DIR/ThirdPartyLicenses/Ping-Island-Apache-2.0.txt" \
+    "$APP_DIR/Contents/Resources/ThirdPartyLicenses/Ping-Island-Apache-2.0.txt"
 
 /usr/bin/ditto \
     "$RESOURCE_BUNDLE" \
-    "$APP_DIR/Contents/Resources/CodexIsland_CodexIsland.bundle"
+    "$APP_DIR/Contents/Resources/x-island_CodexIsland.bundle"
+/usr/bin/ditto "$ROOT_DIR/Packaging/AgyActivityPlugin" "$APP_DIR/Contents/Resources/AgyActivityPlugin"
 
 # Swift release binaries retain local source paths in debug symbols. Strip them
 # before signing so distributed builds do not expose the builder's home path.
-executable="$APP_DIR/Contents/MacOS/Codex Island"
+executable="$APP_DIR/Contents/MacOS/x-island"
 strip -S "$executable"
 
 # SwiftPM can also add the build toolchain's local runtime search path.

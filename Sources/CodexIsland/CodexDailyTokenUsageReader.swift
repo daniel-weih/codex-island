@@ -9,7 +9,6 @@ struct LocalTokenUsageSnapshot: Equatable, Sendable {
     /// reducing usage. Reusing this list avoids a second stat pass when
     /// resolving live execution state.
     var recentlyModifiedRolloutPaths: [String]
-    var chartCreditTotals: [Date: CodexChartCreditTotal] = [:]
 }
 
 struct DailyTokenUsageCacheDiagnostics: Equatable, Sendable {
@@ -21,7 +20,7 @@ struct DailyTokenUsagePerformanceDiagnostics: Equatable, Sendable {
     var aggregateRebuildCount: Int
 }
 
-/// Computes actual Token increments and per-call credit costs for local CLI/App calls.
+/// Computes actual Token increments for local CLI/App calls.
 /// Each new `last_token_usage` is counted once at message granularity.
 /// Fork and subagent boundaries exclude timestamp-rewritten parent history.
 enum CodexDailyTokenUsageReader {
@@ -32,14 +31,12 @@ enum CodexDailyTokenUsageReader {
     static func readToday(
         from rolloutPaths: [String],
         now: Date = Date(),
-        calendar: Calendar = .autoupdatingCurrent,
-        usesChatGPTCredits: Bool = true
+        calendar: Calendar = .autoupdatingCurrent
     ) throws -> Int64 {
         try readRecentHours(
             from: rolloutPaths,
             now: now,
-            calendar: calendar,
-            usesChatGPTCredits: usesChatGPTCredits
+            calendar: calendar
         ).todayTokens
     }
 
@@ -47,7 +44,6 @@ enum CodexDailyTokenUsageReader {
         from rolloutPaths: [String],
         now: Date = Date(),
         calendar: Calendar = .autoupdatingCurrent,
-        usesChatGPTCredits: Bool = true,
         priorityRolloutPaths: [String] = []
     ) throws -> LocalTokenUsageSnapshot {
         try cache.readRecentHours(
@@ -55,7 +51,6 @@ enum CodexDailyTokenUsageReader {
             now: now,
             calendar: CodexUsageTimeline.calendar(timeZone: calendar.timeZone),
             hourCount: recentHourCount,
-            usesChatGPTCredits: usesChatGPTCredits,
             priorityRolloutPaths: priorityRolloutPaths
         )
     }
@@ -90,21 +85,6 @@ private struct DailyTokenEvent {
     var timestamp: Date
     var totalTokens: Int64
     var lastTokens: Int64?
-    var inputTokens: Int64?
-    var cachedInputTokens: Int64?
-    var outputTokens: Int64?
-}
-
-private struct DailyRuntimeSettingsEvent {
-    var timestamp: Date
-    var model: String?
-    var modelProvider: String?
-    var serviceTier: String?
-}
-
-private enum DailyUsageRecord {
-    case runtimeSettings(DailyRuntimeSettingsEvent)
-    case token(DailyTokenEvent)
 }
 
 private enum ActivityBoundaryKind: Equatable {
@@ -117,10 +97,6 @@ private struct DailyTokenFileEntry: Equatable {
     var fileSize: UInt64
     var modifiedAt: Date
     var previousTotal: Int64?
-    var model: String?
-    var sessionModelProvider: String?
-    var modelProvider: String?
-    var serviceTier: String?
     var todayTotal: Int64
     var hourlyTotals: [Date: Int64]
     var dailyTotals: [Date: Int64]
@@ -131,7 +107,6 @@ private struct DailyTokenFileEntry: Equatable {
     var isWaitingForActivityBoundary: Bool
     var activityBoundaryKind: ActivityBoundaryKind?
     var activityBoundarySearchOffset: UInt64?
-    var chartCreditTotals: [Date: CodexChartCreditTotal] = [:]
 }
 
 private struct LocalUsageDiscoveryEntry {
@@ -165,8 +140,6 @@ private final class DailyTokenUsageCache: @unchecked Sendable {
     private static let chunkSize = 64 * 1024
     private static let maximumRelevantLineSize = 64 * 1024
     private static let tokenCountMarker = Data("token_count".utf8)
-    private static let threadSettingsMarker = Data("thread_settings_applied".utf8)
-    private static let turnContextMarker = Data("turn_context".utf8)
     private static let subagentBoundaryMarker = Data(
         "inter_agent_communication_metadata".utf8
     )
@@ -183,17 +156,14 @@ private final class DailyTokenUsageCache: @unchecked Sendable {
     private var hourlyRangeStart: Date?
     private var hourlyRangeEnd: Date?
     private var dailyRangeStart: Date?
-    private var usesChatGPTCredits: Bool?
     private var calendarSignature: DailyTokenCalendarSignature?
     private var lastObservedNow: Date?
     private var cachedRolloutPaths: Set<String> = []
     private var entries: [String: DailyTokenFileEntry] = [:]
-    private var pricingGeneration: UInt64 = 0
     private var nextHistoricalMetadataRefreshAt: Date?
     private var aggregateTodayTotal: Int64 = 0
     private var aggregateHourlyTotals: [Date: Int64] = [:]
     private var aggregateDailyTotals: [Date: Int64] = [:]
-    private var aggregateChartCredits: [Date: CodexChartCreditTotal] = [:]
     private var aggregatesNeedRebuild = false
     private var baselineScanCount = 0
     private var metadataCheckCount = 0
@@ -219,7 +189,6 @@ private final class DailyTokenUsageCache: @unchecked Sendable {
         hourlyRangeStart = nil
         hourlyRangeEnd = nil
         dailyRangeStart = nil
-        usesChatGPTCredits = nil
         calendarSignature = nil
         lastObservedNow = nil
         cachedRolloutPaths.removeAll()
@@ -258,7 +227,6 @@ private final class DailyTokenUsageCache: @unchecked Sendable {
         now: Date,
         calendar: Calendar,
         hourCount: Int,
-        usesChatGPTCredits: Bool,
         priorityRolloutPaths: [String]
     ) throws -> LocalTokenUsageSnapshot {
         guard hourCount > 0,
@@ -293,15 +261,6 @@ private final class DailyTokenUsageCache: @unchecked Sendable {
 
         lock.lock()
         defer { lock.unlock() }
-        let generation = CodexCreditConfiguration.generation
-        if generation != pricingGeneration {
-            entries.removeAll()
-            resetAggregates()
-            aggregatesNeedRebuild = true
-            pricingGeneration = generation
-        }
-
-
         let resolvedCalendarSignature = DailyTokenCalendarSignature(
             calendar: calendar
         )
@@ -310,10 +269,8 @@ private final class DailyTokenUsageCache: @unchecked Sendable {
             && hourlyRangeStart != nil
             && hourlyRangeEnd != nil
             && dailyRangeStart != nil
-            && self.usesChatGPTCredits != nil
             && calendarSignature != nil
         let mustRebuild = !hasCompleteWindow
-            || self.usesChatGPTCredits != usesChatGPTCredits
             || calendarSignature != resolvedCalendarSignature
             || now < (lastObservedNow ?? now)
             || resolvedDayStart < (dayStart ?? resolvedDayStart)
@@ -348,7 +305,6 @@ private final class DailyTokenUsageCache: @unchecked Sendable {
         hourlyRangeStart = resolvedHourlyRangeStart
         hourlyRangeEnd = resolvedHourlyRangeEnd
         dailyRangeStart = resolvedDailyRangeStart
-        self.usesChatGPTCredits = usesChatGPTCredits
         calendarSignature = resolvedCalendarSignature
         lastObservedNow = now
 
@@ -444,7 +400,6 @@ private final class DailyTokenUsageCache: @unchecked Sendable {
                         nextDayStart: resolvedNextDayStart,
                         hourlyRangeStart: resolvedHourlyRangeStart,
                         dailyRangeStart: resolvedDailyRangeStart,
-                        usesChatGPTCredits: usesChatGPTCredits,
                         calendar: calendar
                     )
                 }
@@ -506,8 +461,7 @@ private final class DailyTokenUsageCache: @unchecked Sendable {
             todayTokens: aggregateTodayTotal,
             hourlyBuckets: buckets,
             dailyBuckets: dailyBuckets,
-            recentlyModifiedRolloutPaths: recentlyModifiedRolloutPaths,
-            chartCreditTotals: aggregateChartCredits
+            recentlyModifiedRolloutPaths: recentlyModifiedRolloutPaths
         )
     }
 
@@ -528,7 +482,6 @@ private final class DailyTokenUsageCache: @unchecked Sendable {
     }
 
     private func resetAggregates() {
-        aggregateChartCredits.removeAll(keepingCapacity: true)
         aggregateTodayTotal = 0
         aggregateHourlyTotals.removeAll(keepingCapacity: true)
         aggregateDailyTotals.removeAll(keepingCapacity: true)
@@ -544,9 +497,6 @@ private final class DailyTokenUsageCache: @unchecked Sendable {
     }
 
     private func addToAggregates(_ entry: DailyTokenFileEntry) {
-        for (hour, total) in entry.chartCreditTotals {
-            aggregateChartCredits[hour, default: CodexChartCreditTotal()].merge(total)
-        }
         aggregateTodayTotal = Self.clampedAdd(
             aggregateTodayTotal,
             entry.todayTotal
@@ -571,9 +521,6 @@ private final class DailyTokenUsageCache: @unchecked Sendable {
             return false
         }
 
-        for (hour, total) in entry.chartCreditTotals {
-            aggregateChartCredits[hour, default: CodexChartCreditTotal()].merge(total, sign: -1)
-        }
         aggregateTodayTotal -= entry.todayTotal
         Self.subtract(entry.hourlyTotals, from: &aggregateHourlyTotals)
         Self.subtract(entry.dailyTotals, from: &aggregateDailyTotals)
@@ -632,7 +579,6 @@ private final class DailyTokenUsageCache: @unchecked Sendable {
             entry.hourlyTotals = entry.hourlyTotals.filter {
                 $0.key >= hourlyRangeStart
             }
-            entry.chartCreditTotals = entry.chartCreditTotals.filter { $0.key >= dailyRangeStart }
             entry.dailyTotals = entry.dailyTotals.filter {
                 $0.key >= dailyRangeStart
             }
@@ -730,7 +676,6 @@ private final class DailyTokenUsageCache: @unchecked Sendable {
         nextDayStart: Date,
         hourlyRangeStart: Date,
         dailyRangeStart: Date,
-        usesChatGPTCredits: Bool,
         calendar: Calendar
     ) throws -> DailyTokenFileEntry {
         let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
@@ -780,13 +725,9 @@ private final class DailyTokenUsageCache: @unchecked Sendable {
             cached.isExcluded = false
             cached.isWaitingForActivityBoundary = false
             cached.previousTotal = nil
-            cached.model = nil
-            cached.modelProvider = cached.sessionModelProvider
-            cached.serviceTier = nil
             cached.todayTotal = 0
             cached.hourlyTotals = [:]
             cached.dailyTotals = [:]
-            cached.chartCreditTotals = [:]
             let resumedCountingStart = cached.countingStart
             guard modifiedAt >= resumedCountingStart else { return cached }
 
@@ -800,20 +741,15 @@ private final class DailyTokenUsageCache: @unchecked Sendable {
                 Self.consume(
                     record,
                     previousTotal: &cached.previousTotal,
-                    model: &cached.model,
-                    modelProvider: &cached.modelProvider,
-                    serviceTier: &cached.serviceTier,
                     todayTotal: &cached.todayTotal,
                     hourlyTotals: &cached.hourlyTotals,
                     dailyTotals: &cached.dailyTotals,
-                    chartCreditTotals: &cached.chartCreditTotals,
                     countingStart: resumedCountingStart,
                     isAfterActivityBoundary: search.activityStartOffset.map { offset >= $0 } ?? true,
                     dayStart: dayStart,
                     nextDayStart: nextDayStart,
                     hourlyRangeStart: hourlyRangeStart,
                     dailyRangeStart: dailyRangeStart,
-                    usesChatGPTCredits: usesChatGPTCredits,
                     calendar: calendar
                 )
             }
@@ -834,13 +770,9 @@ private final class DailyTokenUsageCache: @unchecked Sendable {
             cached.modifiedAt = modifiedAt
             if !cached.isExcluded {
                 var previousTotal = cached.previousTotal
-                var model = cached.model
-                var modelProvider = cached.modelProvider
-                var serviceTier = cached.serviceTier
                 var todayTotal = cached.todayTotal
                 var hourlyTotals = cached.hourlyTotals
                 var dailyTotals = cached.dailyTotals
-                var chartCreditTotals = cached.chartCreditTotals
                 try Self.scanForward(
                     url: url,
                     from: scanStart,
@@ -849,30 +781,21 @@ private final class DailyTokenUsageCache: @unchecked Sendable {
                     Self.consume(
                         record,
                         previousTotal: &previousTotal,
-                        model: &model,
-                        modelProvider: &modelProvider,
-                        serviceTier: &serviceTier,
                         todayTotal: &todayTotal,
                         hourlyTotals: &hourlyTotals,
                         dailyTotals: &dailyTotals,
-                        chartCreditTotals: &chartCreditTotals,
                         countingStart: cached.countingStart,
                         dayStart: dayStart,
                         nextDayStart: nextDayStart,
                         hourlyRangeStart: hourlyRangeStart,
                         dailyRangeStart: dailyRangeStart,
-                        usesChatGPTCredits: usesChatGPTCredits,
                         calendar: calendar
                     )
                 }
                 cached.previousTotal = previousTotal
-                cached.model = model
-                cached.modelProvider = modelProvider
-                cached.serviceTier = serviceTier
                 cached.todayTotal = todayTotal
                 cached.hourlyTotals = hourlyTotals
                 cached.dailyTotals = dailyTotals
-                cached.chartCreditTotals = chartCreditTotals
                 cached.trailingLineStartOffset = try Self.findTrailingLineStartOffset(
                     url: url,
                     fileSize: fileSize
@@ -891,10 +814,8 @@ private final class DailyTokenUsageCache: @unchecked Sendable {
         let knownBaselineLowerBound: UInt64?
         let baselineSearchUpperBound: UInt64?
         if session.activityStartedAt != nil {
-            // The child inherits model, provider, and Fast settings from the
-            // replayed parent history. Search backwards from the activity
-            // boundary for that reducer baseline, then stream forward without
-            // retaining the copied records in memory.
+            // Read the last cumulative counter before the activity boundary
+            // before counting the child’s own events.
             knownBaselineLowerBound = nil
             baselineSearchUpperBound = session.activityBoundaryOffset
         } else if session.activityBoundaryKind == nil,
@@ -914,10 +835,6 @@ private final class DailyTokenUsageCache: @unchecked Sendable {
             fileSize: fileSize,
             modifiedAt: modifiedAt,
             previousTotal: nil,
-            model: nil,
-            sessionModelProvider: session.modelProvider,
-            modelProvider: session.modelProvider,
-            serviceTier: nil,
             todayTotal: 0,
             hourlyTotals: [:],
             dailyTotals: [:],
@@ -946,20 +863,15 @@ private final class DailyTokenUsageCache: @unchecked Sendable {
             Self.consume(
                 record,
                 previousTotal: &entry.previousTotal,
-                model: &entry.model,
-                modelProvider: &entry.modelProvider,
-                serviceTier: &entry.serviceTier,
                 todayTotal: &entry.todayTotal,
                 hourlyTotals: &entry.hourlyTotals,
                 dailyTotals: &entry.dailyTotals,
-                chartCreditTotals: &entry.chartCreditTotals,
                 countingStart: countingStart,
                 isAfterActivityBoundary: session.activityBoundaryOffset.map { offset >= $0 } ?? true,
                 dayStart: dayStart,
                 nextDayStart: nextDayStart,
                 hourlyRangeStart: hourlyRangeStart,
                 dailyRangeStart: dailyRangeStart,
-                usesChatGPTCredits: usesChatGPTCredits,
                 calendar: calendar
             )
         }
@@ -967,39 +879,19 @@ private final class DailyTokenUsageCache: @unchecked Sendable {
     }
 
     private static func consume(
-        _ record: DailyUsageRecord,
+        _ event: DailyTokenEvent,
         previousTotal: inout Int64?,
-        model: inout String?,
-        modelProvider: inout String?,
-        serviceTier: inout String?,
         todayTotal: inout Int64,
         hourlyTotals: inout [Date: Int64],
         dailyTotals: inout [Date: Int64],
-        chartCreditTotals: inout [Date: CodexChartCreditTotal],
         countingStart: Date,
         isAfterActivityBoundary: Bool = true,
         dayStart: Date,
         nextDayStart: Date,
         hourlyRangeStart: Date,
         dailyRangeStart: Date,
-        usesChatGPTCredits: Bool,
         calendar: Calendar
     ) {
-        guard case .token(let event) = record else {
-            if case .runtimeSettings(let settings) = record {
-                if let recordedModel = settings.model {
-                    model = recordedModel
-                }
-                if let recordedModelProvider = settings.modelProvider {
-                    modelProvider = recordedModelProvider
-                }
-                if let recordedServiceTier = settings.serviceTier {
-                    serviceTier = recordedServiceTier
-                }
-            }
-            return
-        }
-
         let rawDelta: Int64
         if let previousTotal {
             if event.totalTokens > previousTotal {
@@ -1021,31 +913,8 @@ private final class DailyTokenUsageCache: @unchecked Sendable {
         }
         previousTotal = event.totalTokens
         // Replayed parent records can share the child's first-turn timestamp.
-        // They restore cumulative counters and settings but never add usage.
+        // They restore cumulative counters for the child.
         guard isAfterActivityBoundary, event.timestamp >= countingStart else { return }
-        let credits: (standard: Double, actual: Double)?
-        if usesChatGPTCredits,
-           normalizedModelProvider(modelProvider) == "openai",
-           rawDelta > 0, event.lastTokens == rawDelta,
-           let input = event.inputTokens,
-           let cachedInput = event.cachedInputTokens,
-           let output = event.outputTokens,
-           input >= 0, output >= 0, input <= rawDelta,
-           rawDelta - input == output {
-            credits = CodexCreditRateCard.estimatedCredits(
-                model: model, serviceTier: serviceTier,
-                inputTokens: input, cachedInputTokens: cachedInput, outputTokens: output
-            )
-        } else {
-            credits = nil
-        }
-        if rawDelta > 0, let hour = calendar.dateInterval(of: .hour, for: event.timestamp)?.start {
-            chartCreditTotals[hour, default: CodexChartCreditTotal()].merge(
-                CodexChartCreditTotal(tokens: Double(rawDelta), credits: credits?.actual ?? 0,
-                                      standardCredits: credits?.standard ?? 0,
-                                      unpricedCalls: credits == nil ? 1 : 0)
-            )
-        }
         if event.timestamp >= dayStart, event.timestamp < nextDayStart {
             todayTotal = clampedAdd(todayTotal, rawDelta)
         }
@@ -1070,16 +939,6 @@ private final class DailyTokenUsageCache: @unchecked Sendable {
                 rawDelta
             )
         }
-    }
-
-    private static func normalizedModelProvider(_ value: String?) -> String? {
-        guard let normalized = value?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased(),
-            !normalized.isEmpty else {
-            return nil
-        }
-        return normalized
     }
 
     private static func emptyHourlyBuckets(
@@ -1134,7 +993,7 @@ private final class DailyTokenUsageCache: @unchecked Sendable {
         dayStart: Date,
         knownLowerBound: UInt64? = nil,
         baselineSearchUpperBound: UInt64? = nil,
-        consumeRecord: (DailyUsageRecord, UInt64) -> Void
+        consumeRecord: (DailyTokenEvent, UInt64) -> Void
     ) throws {
         let lowerBound: UInt64
         if let knownLowerBound {
@@ -1164,38 +1023,13 @@ private final class DailyTokenUsageCache: @unchecked Sendable {
         dayStart: Date
     ) throws -> UInt64 {
         var earliestRecordOffset = fileSize
-        var crossedTokenBaseline = false
-        var capturedModelBaseline = false
-        var capturedModelProviderBaseline = false
-        var capturedServiceTierBaseline = false
         try scanLinesBackward(url: url, fileSize: fileSize) { line, offset in
-            guard let record = autoreleasepool(invoking: {
-                parseUsageRecord(line)
-            }) else {
+            guard let event = autoreleasepool(invoking: { parseTokenEvent(line) }) else {
                 return true
             }
             earliestRecordOffset = offset
-            switch record {
-            case .token(let event):
-                if event.timestamp < dayStart {
-                    crossedTokenBaseline = true
-                }
-            case .runtimeSettings(let settings):
-                if settings.timestamp <= dayStart {
-                    capturedModelBaseline = capturedModelBaseline
-                        || settings.model != nil
-                    capturedModelProviderBaseline = capturedModelProviderBaseline
-                        || settings.modelProvider != nil
-                    capturedServiceTierBaseline = capturedServiceTierBaseline
-                        || settings.serviceTier != nil
-                }
-            }
-            // Keep the last model, provider, and service tier from before the
-            // range so the first counted message receives the active settings.
-            return !(crossedTokenBaseline
-                && capturedModelBaseline
-                && capturedModelProviderBaseline
-                && capturedServiceTierBaseline)
+            // Keep the preceding cumulative counter to detect repeated records.
+            return event.timestamp >= dayStart
         }
         return earliestRecordOffset
     }
@@ -1309,13 +1143,13 @@ private final class DailyTokenUsageCache: @unchecked Sendable {
         url: URL,
         from lowerBound: UInt64,
         to upperBound: UInt64,
-        consumeRecord: (DailyUsageRecord, UInt64) -> Void
+        consumeRecord: (DailyTokenEvent, UInt64) -> Void
     ) throws {
         try CodexRolloutLineReader.scanCommittedLines(
             url: url, from: lowerBound, to: upperBound,
-            oversizedKinds: [.turnContext, .threadSettings, .tokenCount]
+            oversizedKinds: [.tokenCount]
         ) { line, start, _ in
-            if let line, let record = parseUsageRecord(line) {
+            if let line, let record = parseTokenEvent(line) {
                 consumeRecord(record, start)
             }
             return false
@@ -1327,7 +1161,7 @@ private final class DailyTokenUsageCache: @unchecked Sendable {
     ) throws -> Data? {
         try CodexRolloutLineReader.readOversizedLine(
             url: url, from: start, to: end,
-            kinds: [.turnContext, .threadSettings, .tokenCount]
+            kinds: [.tokenCount]
         )
     }
 
@@ -1352,56 +1186,7 @@ private final class DailyTokenUsageCache: @unchecked Sendable {
         return DailyTokenEvent(
             timestamp: timestamp,
             totalTokens: totalTokens,
-            lastTokens: lastTokens,
-            inputTokens: info.dictionary("last_token_usage")?.int64("input_tokens"),
-            cachedInputTokens: info.dictionary("last_token_usage")?.int64("cached_input_tokens"),
-            outputTokens: info.dictionary("last_token_usage")?.int64("output_tokens")
-        )
-    }
-
-    private static func parseUsageRecord(_ line: Data) -> DailyUsageRecord? {
-        if let event = parseTokenEvent(line) {
-            return .token(event)
-        }
-        guard line.range(of: threadSettingsMarker) != nil
-                || line.range(of: turnContextMarker) != nil,
-              let object = try? JSONSerialization.jsonObject(with: line) as? JSONObject,
-              let timestampString = object.string("timestamp"),
-              let timestamp = parseTimestamp(timestampString),
-              let payload = object.dictionary("payload") else {
-            return nil
-        }
-
-        let model: String?
-        let modelProvider: String?
-        let serviceTier: String?
-        if object.string("type") == "event_msg",
-           payload.string("type") == "thread_settings_applied" {
-            let settings = payload.dictionary("thread_settings")
-            model = settings?.string("model")
-            modelProvider = settings?.string("model_provider_id")
-            serviceTier = settings.flatMap {
-                CodexThreadSettingsReader.recordedServiceTier(in: $0, isSettingsSnapshot: true)
-            }
-        } else if object.string("type") == "turn_context" {
-            model = payload.string("model")
-            modelProvider = nil
-            serviceTier = CodexThreadSettingsReader.recordedServiceTier(in: payload)
-        } else {
-            model = nil
-            modelProvider = nil
-            serviceTier = nil
-        }
-        guard model != nil || modelProvider != nil || serviceTier != nil else {
-            return nil
-        }
-        return .runtimeSettings(
-            DailyRuntimeSettingsEvent(
-                timestamp: timestamp,
-                model: model,
-                modelProvider: modelProvider,
-                serviceTier: serviceTier
-            )
+            lastTokens: lastTokens
         )
     }
 
@@ -1414,7 +1199,6 @@ private final class DailyTokenUsageCache: @unchecked Sendable {
         var startedAt: Date?
         var activityStartedAt: Date?
         var activityBoundaryOffset: UInt64?
-        var modelProvider: String?
         var isIncluded: Bool
         var isWaitingForSessionMeta: Bool
         var isWaitingForActivityBoundary: Bool
@@ -1438,7 +1222,6 @@ private final class DailyTokenUsageCache: @unchecked Sendable {
                 startedAt: nil,
                 activityStartedAt: nil,
                 activityBoundaryOffset: nil,
-                modelProvider: nil,
                 isIncluded: false,
                 isWaitingForSessionMeta: true,
                 isWaitingForActivityBoundary: false,
@@ -1448,13 +1231,12 @@ private final class DailyTokenUsageCache: @unchecked Sendable {
         }
         guard let object = sessionMetaObject(line),
               let payload = object.dictionary("payload") else {
-            // Do not infer source or provider from an incomplete or malformed
+            // Do not infer source from an incomplete or malformed
             // header. Re-read it after an append, regardless of its size.
             return LocalUsageSession(
                 startedAt: nil,
                 activityStartedAt: nil,
                 activityBoundaryOffset: nil,
-                modelProvider: nil,
                 isIncluded: false,
                 isWaitingForSessionMeta: true,
                 isWaitingForActivityBoundary: false,
@@ -1488,7 +1270,6 @@ private final class DailyTokenUsageCache: @unchecked Sendable {
             activityBoundaryOffset: activityStartedAt == nil
                 ? nil
                 : boundarySearch?.activityStartOffset,
-            modelProvider: payload.string("model_provider"),
             isIncluded: isLocalUsageSession(payload),
             isWaitingForSessionMeta: false,
             isWaitingForActivityBoundary: boundaryKind != nil

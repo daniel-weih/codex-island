@@ -16,14 +16,14 @@ enum CodexArtificialAnalysis {
 
     struct Snapshot {
         let version: String
-        let scores: [CodexCreditConfiguration.AAScore]
+        let scores: [CodexModelConfiguration.AAScore]
         var issues: [ModelIssue] = []
 
         func requireComplete() throws {
             if !issues.isEmpty { throw ScoreError.modelIssues(issues) }
         }
 
-        func applying(to previous: CodexCreditConfiguration, at date: Date) throws -> CodexCreditConfiguration {
+        func applying(to previous: CodexModelConfiguration, at date: Date) throws -> CodexModelConfiguration {
             // A verified directory with no matching models is a successful empty result.
             // Every successfully parsed model contributes a row even when its score is null.
             if scores.isEmpty { try requireComplete() }
@@ -38,12 +38,14 @@ enum CodexArtificialAnalysis {
             updated.aaIndexVersion = version
             updated.aaScores = scores + retained
             updated.aaUpdatedAt = date
-            return try CodexCreditConfiguration.decode(JSONEncoder().encode(updated))
+            return try CodexModelConfiguration.decode(JSONEncoder().encode(updated))
         }
     }
 
-    static func fetchScores(_ models: [CodexCreditConfiguration.CatalogModel],
+    static func fetchScores(_ models: [CodexModelConfiguration.CatalogModel],
                             load: (URL) async throws -> String = CodexConfigurationRefresh.fetchPage) async throws -> Snapshot {
+        let catalogIDs = Set(models.map(\.id))
+        let requestedModels = models + CodexModelConfiguration.antigravityModels.filter { !catalogIDs.contains($0.id) }
         let index: [[String: Any]]
         do {
             index = try pageObjects(try await load(modelsURL))
@@ -56,12 +58,12 @@ enum CodexArtificialAnalysis {
         guard let version = versions.max(by: { $0.compare($1, options: .numeric) == .orderedAscending }) else {
             throw ScoreError.unknownIndexVersion
         }
-        var scores: [CodexCreditConfiguration.AAScore] = []
+        var scores: [CodexModelConfiguration.AAScore] = []
         var issues: [ModelIssue] = []
-        guard let releases = releaseURLs(in: index, models: models), releases.count <= 40 else {
+        guard let releases = releaseURLs(in: index, models: requestedModels), releases.count <= 40 else {
             throw ScoreError.invalidDirectory
         }
-        for model in models {
+        for model in requestedModels {
             try Task.checkCancellation()
             guard let url = releases[model.id] else { continue }
             do {
@@ -104,7 +106,7 @@ enum CodexArtificialAnalysis {
         }
     }
 
-    private static func releaseURLs(in objects: [[String: Any]], models: [CodexCreditConfiguration.CatalogModel]) -> [String: URL]? {
+    private static func releaseURLs(in objects: [[String: Any]], models: [CodexModelConfiguration.CatalogModel]) -> [String: URL]? {
         let allowed = Set(models.map(\.id))
         var result: [String: URL] = [:]
         var listedModels = Set<String>()
@@ -116,8 +118,8 @@ enum CodexArtificialAnalysis {
                   let slug = object["slug"] as? String, !slug.isEmpty else { continue }
             let id = name.lowercased().replacingOccurrences(of: " ", with: "-")
             // Exact release identity prevents matching a similarly named specialist variant.
-            if creator == "openai", slug != id.replacingOccurrences(of: ".", with: "-") { continue }
-            let matchesCatalog = creator == "openai" && allowed.contains(id)
+            if ["openai", "google"].contains(creator), slug != id.replacingOccurrences(of: ".", with: "-") { continue }
+            let matchesCatalog = allowed.contains(id) && creator == creatorSlug(for: id)
             if matchesCatalog { listedModels.insert(id) }
             guard let date = object["releaseDate"] as? String, !date.isEmpty else { continue }
             hasRelease = true
@@ -130,15 +132,19 @@ enum CodexArtificialAnalysis {
         return result
     }
 
-    static func parseScores(_ html: String, modelID: String, source: URL) throws -> [CodexCreditConfiguration.AAScore] {
+    private static func creatorSlug(for modelID: String) -> String {
+        CodexModelConfiguration.antigravityModels.contains { $0.id == modelID } ? "google" : "openai"
+    }
+
+    static func parseScores(_ html: String, modelID: String, source: URL) throws -> [CodexModelConfiguration.AAScore] {
         let objects = try pageObjects(html)
         // A release page has one unversioned intelligenceIndex per effort. Multiple
         // active definitions on that page cannot be safely associated with its scores.
         let versions = indexVersions(in: objects)
         guard versions.count == 1, let version = versions.first else { throw ScoreError.invalidModelPage }
-        var result: [String: CodexCreditConfiguration.AAScore] = [:]
+        var result: [String: CodexModelConfiguration.AAScore] = [:]
         for object in objects {
-            guard (object["creator"] as? [String: Any])?["slug"] as? String == "openai",
+            guard (object["creator"] as? [String: Any])?["slug"] as? String == creatorSlug(for: modelID),
                   let release = object["release"] as? [String: Any], let releaseName = release["name"] as? String,
                   releaseName.lowercased().replacingOccurrences(of: " ", with: "-") == modelID,
                   release["slug"] as? String == modelID.replacingOccurrences(of: ".", with: "-"),
@@ -159,7 +165,7 @@ enum CodexArtificialAnalysis {
                 }
                 score = number.doubleValue
             }
-            let entry = CodexCreditConfiguration.AAScore(model: modelID, effort: effort, score: score,
+            let entry = CodexModelConfiguration.AAScore(model: modelID, effort: effort, score: score,
                                                         version: version, source: source.absoluteString)
             if let previous = result[effort], previous != entry { throw CodexConfigurationRefresh.RefreshError.invalidAA }
             result[effort] = entry

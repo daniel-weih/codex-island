@@ -41,6 +41,8 @@ for line in sys.stdin:
         if config.get("stallAccount"):
             time.sleep(10)
         result = {"account": config.get("account")}
+    elif method == "account/rateLimits/read":
+        result = {"rateLimits": config.get("rateLimits")}
     elif method == "account/usage/read":
         result = {"summary": {"lifetimeTokens": config.get("tokens", 0)}}
     elif method == "thread/list":

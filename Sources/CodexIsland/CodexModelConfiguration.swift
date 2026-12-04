@@ -1,18 +1,10 @@
 import Foundation
 
-/// Versioned pricing data. An invalid or absent card leaves calls unpriced.
-/// Bundled fallback plus an atomically installed, validated runtime configuration.
-struct CodexCreditConfiguration: Codable {
-    static let resourceName = "CodexCreditRates"
+/// Bundled and cached model pricing, catalog and scores.
+struct CodexModelConfiguration: Codable {
+    static let resourceName = "ModelTokenPrices"
     static let bundled = load(resources: .shared)
-    private static let runtimeLock = NSLock()
-    private static var runtime: Self? = bundled
-    private static var runtimeGeneration: UInt64 = 0
-    static var current: Self? { runtimeLock.withLock { runtime } }
-    static var generation: UInt64 { runtimeLock.withLock { runtimeGeneration } }
-    static func activate(_ configuration: Self) {
-        runtimeLock.withLock { runtime = configuration; runtimeGeneration &+= 1 }
-    }
+    private static let priceUnit = "usd_per_million_tokens"
 
     struct CatalogModel: Codable, Equatable {
         let id: String
@@ -24,18 +16,21 @@ struct CodexCreditConfiguration: Codable {
         }
     }
 
-    struct SubscriptionEstimate: Codable {
-        let credits: Double
-        let basis: String
-    }
+    // Antigravity models are displayed alongside the models from the Codex catalog.
+    static let antigravityModels: [CatalogModel] = [
+        .init(id: "gemini-4-neon", displayName: "Gemini 4 Neon",
+              reasoningEfforts: ["low", "medium", "high", "xhigh"], serviceTiers: []),
+        .init(id: "gemini-4-carbon", displayName: "Gemini 4 Carbon",
+              reasoningEfforts: ["low", "medium", "high"], serviceTiers: []),
+        .init(id: "gemini-4-hydrogen", displayName: "Gemini 4 Hydrogen",
+              reasoningEfforts: ["low", "medium", "high", "xhigh"], serviceTiers: [])
+    ]
 
-    // Remember models actually observed in Codex, so retired models can still price old logs.
+    // Remember models actually observed in Codex, so historical rates can stay available.
     var knownCodexModelIDs: [String]? = nil
     var catalog: [CatalogModel]? = nil
     var catalogUpdatedAt: Date? = nil
     var pricingUpdatedAt: Date? = nil
-    var subscriptionEstimates: [String: SubscriptionEstimate]? = nil
-    var subscriptionMultipliers: [String: Double]? = nil
     var updateIntervalDays: Int? = nil
     var refreshIntervalStartedAt: Date? = nil
     var aaScores: [AAScore]? = nil
@@ -52,7 +47,7 @@ struct CodexCreditConfiguration: Codable {
 
     struct Rate: Codable, Equatable {
         let input: Double
-        let cachedInput: Double
+        let cachedInput: Double?
         let output: Double
     }
 
@@ -62,31 +57,17 @@ struct CodexCreditConfiguration: Codable {
         let rate: Rate
     }
 
-    struct FastPolicy: Codable, Equatable {
-        let family: String
-        let verifiedOn: String
-        let includedSubscription: Double
-        // Optional for historical policies whose purchased-credit rate is unverified.
-        let purchasedCredits: Double?
-    }
-
-    struct UltrafastPolicy: Codable, Equatable {
-        let model: String
-        let verifiedOn: String
-        let includedSubscription: Double
-    }
-
-    let schemaVersion: Int
+    private(set) var schemaVersion: Int
     var revision: String
-    let unit: String
-    let sources: [String]
+    private(set) var unit: String
+    private(set) var sources: [String]
     var models: [Model]
-    var fastPolicies: [FastPolicy]
-    var ultrafastPolicies: [UltrafastPolicy]? = nil
 
     static func load(resources: AppResources) -> Self? {
-        guard let data = resources.data(named: resourceName, withExtension: "json") else { return nil }
-        return try? decode(data)
+        guard let data = resources.data(named: resourceName, withExtension: "json"),
+              let card = try? JSONDecoder().decode(Self.self, from: data),
+              card.schemaVersion == 2, card.unit == priceUnit else { return nil }
+        return try? card.validated()
     }
 
     static func hasValidCatalogEntries(_ models: [CatalogModel]) -> Bool {
@@ -94,30 +75,44 @@ struct CodexCreditConfiguration: Codable {
     }
 
     static func decode(_ data: Data) throws -> Self {
-        var card = try JSONDecoder().decode(Self.self, from: data)
+        var card = try JSONDecoder().decode(Self.self, from: data).validated()
+        guard card.schemaVersion == 1 else { return card }
+        guard let bundled else { throw ValidationError.invalidRateCard }
+        // Replace credit-denominated prices and keep the saved catalog, scores and schedule.
+        if card.refreshIntervalStartedAt == nil, let pricing = card.pricingUpdatedAt,
+           let catalog = card.catalogUpdatedAt, let aa = card.aaUpdatedAt {
+            card.refreshIntervalStartedAt = min(pricing, catalog, aa)
+        }
+        card.schemaVersion = bundled.schemaVersion
+        card.unit = bundled.unit
+        card.sources = bundled.sources
+        card.models = bundled.models
+        card.revision = bundled.revision
+        card.pricingUpdatedAt = nil
+        return card
+    }
+
+    private func validated() throws -> Self {
+        var card = self
         let versionPattern = #"^v[0-9]+(?:\.[0-9]+)*$"#
         // Older caches recorded a version on each row only. Keep comparable rows.
         if card.aaIndexVersion == nil, let scores = card.aaScores {
             card.aaIndexVersion = scores.map(\.version).max { $0.compare($1, options: .numeric) == .orderedAscending }
             card.aaScores = scores.filter { $0.version == card.aaIndexVersion }
         }
-        guard card.schemaVersion == 1,
-              card.unit == "credits_per_million_tokens",
-              isDate(card.revision),
+        let isUSD = card.schemaVersion == 2 && card.unit == Self.priceUnit
+        let isLegacy = card.schemaVersion == 1 && card.unit == "credits_per_million_tokens"
+        guard isUSD || isLegacy,
+              Self.isDate(card.revision),
               !card.sources.isEmpty,
               card.sources.allSatisfy({ URL(string: $0)?.scheme == "https" && URL(string: $0)?.host != nil }),
               (card.updateIntervalDays.map { (1...365).contains($0) } ?? true),
-              (card.subscriptionEstimates?.allSatisfy { isID($0.key) && $0.value.credits.isFinite && $0.value.credits > 0 && !$0.value.basis.isEmpty } ?? true),
-              (card.subscriptionMultipliers?.allSatisfy { plan, multiplier in
-                  isID(plan) && plan != "plus" && multiplier.isFinite && multiplier > 0
-                      && card.subscriptionEstimates?["plus"].map { ($0.credits * multiplier).isFinite } == true
-              } ?? true),
-              (card.catalog.map(hasValidCatalogEntries) ?? true),
-              (card.knownCodexModelIDs.map { Set($0).count == $0.count && $0.allSatisfy(isID) } ?? true),
+              (card.catalog.map(Self.hasValidCatalogEntries) ?? true),
+              (card.knownCodexModelIDs.map { Set($0).count == $0.count && $0.allSatisfy(Self.isID) } ?? true),
               (card.aaIndexVersion.map { $0.range(of: versionPattern, options: .regularExpression) != nil } ?? true),
               (card.aaScores.map { scores in
                   Set(scores.map { $0.model + "/" + $0.effort }).count == scores.count && scores.allSatisfy {
-                      isID($0.model) && isID($0.effort)
+                      Self.isID($0.model) && Self.isID($0.effort)
                           && ($0.score.map { $0.isFinite && (0...100).contains($0) } ?? true)
                           && $0.version == card.aaIndexVersion
                           && URL(string: $0.source)?.scheme == "https"
@@ -127,73 +122,25 @@ struct CodexCreditConfiguration: Codable {
               } ?? true),
               !card.models.isEmpty,
               Set(card.models.map(\.id)).count == card.models.count,
-              Set(card.fastPolicies.map(\.family)).count == card.fastPolicies.count,
               card.models.allSatisfy({ model in
-                  isID(model.id) && isDate(model.verifiedOn) && model.verifiedOn <= card.revision
-                      && [model.rate.input, model.rate.cachedInput, model.rate.output]
+                  Self.isID(model.id) && Self.isDate(model.verifiedOn) && model.verifiedOn <= card.revision
+                      && [model.rate.input, model.rate.output]
                           .allSatisfy { $0.isFinite && $0 > 0 }
-                      && model.rate.cachedInput <= model.rate.input
-              }),
-              (card.ultrafastPolicies.map { policies in
-                  Set(policies.map(\.model)).count == policies.count && policies.allSatisfy { policy in
-                      isDate(policy.verifiedOn) && policy.verifiedOn <= card.revision
-                          && policy.includedSubscription.isFinite && policy.includedSubscription >= 1
-                          && card.models.contains { $0.id == policy.model }
-                  }
-              } ?? true),
-              card.fastPolicies.allSatisfy({ policy in
-                  isID(policy.family) && isDate(policy.verifiedOn) && policy.verifiedOn <= card.revision
-                      && policy.includedSubscription.isFinite && policy.includedSubscription >= 1
-                      && (policy.purchasedCredits.map { $0.isFinite && $0 >= 1 } ?? true)
-                      && card.models.contains { $0.id == policy.family || $0.id.hasPrefix(policy.family + "-") }
+                      && (model.rate.cachedInput.map { $0.isFinite && (0...model.rate.input).contains($0) } ?? true)
               }) else {
             throw ValidationError.invalidRateCard
         }
         return card
     }
 
-    func subscriptionCredits(for plan: String) -> Double? {
-        if let multiplier = subscriptionMultipliers?[plan] {
-            guard let plus = subscriptionEstimates?["plus"]?.credits else { return nil }
-            let value = plus * multiplier
-            return value.isFinite && value > 0 ? value : nil
-        }
-        return subscriptionEstimates?[plan]?.credits
-    }
-
-    /// Convert old independent Pro estimates into ratios, preserving the user's Plus value.
-    func migratingSubscriptionEstimates() -> Self {
-        var result = self
-        if result.subscriptionMultipliers == nil {
-            result.subscriptionMultipliers = Self.bundled?.subscriptionMultipliers
-            if result.subscriptionEstimates?["plus"] == nil,
-               let plus = Self.bundled?.subscriptionEstimates?["plus"] {
-                if result.subscriptionEstimates == nil { result.subscriptionEstimates = [:] }
-                result.subscriptionEstimates?["plus"] = plus
-            }
-        }
-        for plan in (result.subscriptionMultipliers ?? [:]).keys {
-            result.subscriptionEstimates?.removeValue(forKey: plan)
-        }
-        return result
-    }
-
-    /// Fill missing bundled prices and speed policies while preserving saved values.
+    /// Fill missing bundled prices while preserving saved values.
     func addingMissingBundledPricing() -> Self {
         guard let bundled = Self.bundled else { return self }
         let modelIDs = Set(models.map(\.id))
-        let fastFamilies = Set(fastPolicies.map(\.family))
-        let ultrafastIDs = Set((ultrafastPolicies ?? []).map(\.model))
         let missingModels = bundled.models.filter { !modelIDs.contains($0.id) }
-        let missingFast = bundled.fastPolicies.filter { !fastFamilies.contains($0.family) }
-        let missingUltrafast = (bundled.ultrafastPolicies ?? []).filter { !ultrafastIDs.contains($0.model) }
-        guard !missingModels.isEmpty || !missingFast.isEmpty || !missingUltrafast.isEmpty else { return self }
+        guard !missingModels.isEmpty else { return self }
         var result = self
         result.models += missingModels
-        result.fastPolicies += missingFast
-        if !missingUltrafast.isEmpty {
-            result.ultrafastPolicies = (ultrafastPolicies ?? []) + missingUltrafast
-        }
         result.revision = max(revision, bundled.revision)
         return result
     }
@@ -209,11 +156,16 @@ struct CodexCreditConfiguration: Codable {
         }
     }
 
-    var creditModels: [CatalogModel] {
-        let ordered = modelsByMaxScore
+    var pricingModels: [CatalogModel] {
+        let antigravityByPrice = Self.antigravityModels.sorted {
+            (rate(for: $0.id)?.output ?? -.infinity) > (rate(for: $1.id)?.output ?? -.infinity)
+        }
+        let antigravityIDs = Set(antigravityByPrice.map(\.id))
+        let ordered = modelsByMaxScore.filter { !antigravityIDs.contains($0.id) }
         let olderIDs = supersededModelIDs
         return ordered.filter { !olderIDs.contains($0.id) }
             + ordered.filter { olderIDs.contains($0.id) }
+            + antigravityByPrice
     }
 
     var supersededModelIDs: Set<String> {
@@ -230,7 +182,9 @@ struct CodexCreditConfiguration: Codable {
 
     var aaModels: [CatalogModel] {
         let olderIDs = supersededModelIDs
-        return modelsByMaxScore.filter { !olderIDs.contains($0.id) }
+        let antigravityIDs = Set(Self.antigravityModels.map(\.id))
+        return modelsByMaxScore.filter { !olderIDs.contains($0.id) && !antigravityIDs.contains($0.id) }
+            + Self.antigravityModels
     }
 
     private static func modelFamilyVersion(_ id: String) -> (family: String, version: [Int])? {
@@ -257,10 +211,6 @@ struct CodexCreditConfiguration: Codable {
         result.knownCodexModelIDs = observed.sorted()
         let allowed = observed.union(Self.bundled?.models.map(\.id) ?? [])
         result.models.removeAll { !allowed.contains($0.id) }
-        result.fastPolicies.removeAll { policy in
-            !allowed.contains { $0 == policy.family || $0.hasPrefix(policy.family + "-") }
-        }
-        result.ultrafastPolicies?.removeAll { !allowed.contains($0.model) }
         return result
     }
 
@@ -269,20 +219,6 @@ struct CodexCreditConfiguration: Codable {
         // Only dated snapshots inherit prices; unknown variants stay unpriced.
         return models.first(where: { $0.id == slug })?.rate
             ?? models.first(where: { Self.isDatedSnapshot(slug, of: $0.id) })?.rate
-    }
-
-    func fastPolicy(for model: String?) -> FastPolicy? {
-        guard let slug = Self.normalizedModel(model) else { return nil }
-        // Preserve historical family matching, preferring the most specific entry.
-        return fastPolicies.filter {
-            slug == $0.family || slug.hasPrefix($0.family + "-")
-        }.max { $0.family.count < $1.family.count }
-    }
-
-    func ultrafastPolicy(for model: String?) -> UltrafastPolicy? {
-        guard let slug = Self.normalizedModel(model) else { return nil }
-        return ultrafastPolicies?.first(where: { $0.model == slug })
-            ?? ultrafastPolicies?.first(where: { Self.isDatedSnapshot(slug, of: $0.model) })
     }
 
     private static func isDatedSnapshot(_ slug: String, of model: String) -> Bool {

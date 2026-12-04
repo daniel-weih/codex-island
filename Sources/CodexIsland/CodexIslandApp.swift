@@ -4,6 +4,11 @@ import AppKit
 enum CodexIslandApp {
     @MainActor
     static func main() {
+        if CommandLine.arguments.dropFirst() == ["--agy-activity-hook"] {
+            AgyActivity.recordHook()
+            return
+        }
+
         atexit { CodexAppServerClient.shutdownAll() }
         if CommandLine.arguments.contains("--check-resources") {
             exit(CodexResourceProbe.run())

@@ -4,8 +4,10 @@ import Foundation
 /// App resources must never use SwiftPM's trapping Bundle.module accessor.
 /// Resolve only relative to the running app/executable, never a build-machine path.
 struct AppResources {
-    static let bundleName = "CodexIsland_CodexIsland.bundle"
+    static let bundleName = "x-island_CodexIsland.bundle"
+    static let openAIBlossomName = "OpenAIBlossomWhite"
     static let shared = AppResources()
+    @MainActor static let openAIBlossom = shared.image(named: openAIBlossomName)
 
     private let bundles: [Bundle]
 

@@ -2,17 +2,16 @@ import Foundation
 
 typealias JSONObject = [String: Any]
 
-enum CodexFastModeUsagePolicy {
-    /// Included-subscription Fast multiplier from the active configuration.
-    static func multiplier(for model: String?, in configuration: CodexCreditConfiguration? = .current) -> Double? {
-        configuration?.fastPolicy(for: model)?.includedSubscription
-    }
-}
-
 enum CodexDisplayPolicy {
     static let recentThreadLimit = 3
     static let recentThreadFetchLimit = 12
     static let resetCreditExpiryWarningInterval: TimeInterval = 7 * 24 * 60 * 60
+
+    static func combinedTodayTokens(codex: Int64?, agy: Int64?) -> Int64? {
+        guard let codex, let agy else { return codex ?? agy }
+        let (total, overflow) = codex.addingReportingOverflow(agy)
+        return overflow ? .max : total
+    }
 
     /// Keeps active work visible when the compact dashboard has fewer rows than
     /// the backing thread query. The input is already ordered by recency, so a
@@ -285,13 +284,6 @@ enum CodexDisplayPolicy {
         )?.badgeLabel
     }
 
-    /// Project reference allowance, independent of user-facing plan names.
-    static func remainingCredits(plan: CodexSubscriptionPlan?, remainingPercent: Double?) -> Double? {
-        guard let allowance = plan?.referenceCreditAllowance,
-              let remainingPercent, remainingPercent.isFinite else { return nil }
-        return allowance * min(100, max(0, remainingPercent)) / 100
-    }
-
     private static func normalizedPlanType(_ value: String?) -> String? {
         guard let normalized = value?
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -345,12 +337,6 @@ enum CodexSubscriptionPlan: String, CaseIterable {
         default: return displayName.uppercased()
         }
     }
-
-    /// Project estimates from configuration, not account API balances.
-    var referenceCreditAllowance: Double? {
-        CodexCreditConfiguration.current?.subscriptionCredits(for: rawValue)
-    }
-
 }
 
 enum CodexConnectionState: Equatable {
@@ -410,6 +396,12 @@ struct RateLimitBucket: Equatable, Sendable {
     var primary: RateLimitWindow?
     var secondary: RateLimitWindow?
     var reachedType: String?
+
+    var displayWindows: [RateLimitWindow] {
+        [primary, secondary].compactMap { $0 }.sorted {
+            ($0.windowDurationMinutes ?? 0) > ($1.windowDurationMinutes ?? 0)
+        }
+    }
 }
 
 struct ResetCreditSummary: Equatable {
@@ -486,6 +478,25 @@ struct ThreadSummary: Equatable, Sendable {
     var updatedAt: Date?
 }
 
+struct ThreadContextUsage: Equatable, Sendable {
+    let used: Int64
+    let capacity: Int64
+
+    init?(used: Int64, capacity: Int64) {
+        guard used >= 0, capacity > 0 else { return nil }
+        self.used = used
+        self.capacity = capacity
+    }
+
+    var isFull: Bool { used >= capacity }
+    var usedFraction: Double { min(1, Double(used) / Double(capacity)) }
+
+    var usedPercent: Int {
+        if isFull { return 100 }
+        return min(99, Int((usedFraction * 100).rounded()))
+    }
+}
+
 struct ThreadTokenUsage: Equatable, Sendable {
     var inputTokens: Int64
     var cachedInputTokens: Int64
@@ -498,17 +509,12 @@ struct ThreadTokenUsage: Equatable, Sendable {
     var contextTokensUsed: Int64? = nil
     /// The model context capacity reported alongside the latest token count.
     var contextWindowTokens: Int64? = nil
-    /// Estimated cost of this exact cumulative usage, priced with each call's
-    /// recorded model and tier rather than the thread's latest settings.
-    var creditEstimate: CodexThreadCreditEstimate? = nil
-
-    /// Clamp before converting to Int so malformed or very large counters
-    /// cannot trap while the UI computes a bounded percentage.
-    var contextUsedPercent: Int? {
-        guard let used = contextTokensUsed, used >= 0,
-              let window = contextWindowTokens, window > 0 else { return nil }
-        return Int(min(100, Double(used) / Double(window) * 100).rounded())
+    var contextWindow: ThreadContextUsage? {
+        guard let used = contextTokensUsed, let capacity = contextWindowTokens else { return nil }
+        return ThreadContextUsage(used: used, capacity: capacity)
     }
+
+    var contextUsedPercent: Int? { contextWindow?.usedPercent }
 }
 
 enum ThreadExecutionState: Equatable, Sendable {
@@ -571,7 +577,6 @@ struct CodexSnapshot: Equatable {
     var hourlyThreadTokens: [HourlyUsageBucket] = []
     /// Local message-level Token increments for the last 30 calendar days.
     var dailyThreadTokens: [DailyUsageBucket] = []
-    var chartCreditTotals: [Date: CodexChartCreditTotal] = [:]
     /// Compact-island activity state. This intentionally differs from the
     /// expanded header's app-server connection indicator.
     var hasRunningSession: Bool = false
@@ -593,55 +598,4 @@ struct CodexSnapshot: Equatable {
         lastUpdated: nil,
         warning: nil
     )
-}
-
-/// Numeric per-hour costs; incomplete history retains its known priced subtotal.
-struct CodexChartCreditTotal: Equatable, Sendable {
-    var tokens: Double = 0
-    var credits: Double = 0
-    var unpricedCalls: Int = 0
-
-    var standardCredits: Double = 0
-    var wastedCredits: Double { max(0, credits - standardCredits) }
-
-    init(tokens: Double = 0, credits: Double = 0,
-         standardCredits: Double? = nil, unpricedCalls: Int = 0) {
-        self.tokens = tokens
-        self.credits = credits
-        self.standardCredits = standardCredits ?? credits
-        self.unpricedCalls = unpricedCalls
-    }
-
-    mutating func merge(_ other: Self, sign: Double = 1) {
-        tokens += sign * other.tokens
-        credits += sign * other.credits
-        standardCredits += sign * other.standardCredits
-        unpricedCalls += Int(sign) * other.unpricedCalls
-    }
-
-    func displayText(matching actualTokens: Int64) -> String {
-        // Account tokens can include other computers. Price local history
-        // independently; only absent local records or missing local prices
-        // affect the availability/completeness of this amount.
-        guard tokens > 0 || actualTokens == 0 else { return "— credits" }
-        return amountText(for: credits) + " credits"
-    }
-
-    func chartDisplayText(matching actualTokens: Int64, showsStandard: Bool, showsActual: Bool) -> String {
-        guard tokens > 0 || actualTokens == 0 else { return "—" }
-        var amounts: [String] = []
-        if showsStandard { amounts.append(amountText(for: standardCredits)) }
-        if showsActual { amounts.append(amountText(for: credits)) }
-        return amounts.isEmpty ? "—" : amounts.joined(separator: " / ")
-    }
-
-    func amountText(for cost: Double) -> String {
-        guard cost.isFinite else { return "—" }
-        let complete = unpricedCalls == 0
-        guard complete || cost >= 0.1 else { return "—" }
-        // A lower bound must never round above the known subtotal.
-        let displayed = complete ? max(0, cost) : floor(cost * 10) / 10
-        let amount = CodexThreadCreditEstimate(credits: displayed).amountText
-        return complete ? amount : "≥" + amount
-    }
 }

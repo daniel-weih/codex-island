@@ -2,7 +2,13 @@ import Foundation
 
 /// Parses the official documentation, never a model-generated price guess.
 enum CodexConfigurationRefresh {
-    static let pricingURL = URL(string: "https://learn.chatgpt.com/docs/pricing.md")!
+    static let openAIPricingURL = URL(string: "https://developers.openai.com/api/docs/pricing")!
+    static let geminiPricingURL = URL(string: "https://aistudio.google.com/docs/pricing")!
+
+    struct PricingPages {
+        var openAI: String
+        var gemini: String
+    }
 
     enum RefreshError: LocalizedError {
         case invalidSource, invalidCatalog, invalidAA
@@ -15,8 +21,10 @@ enum CodexConfigurationRefresh {
         }
     }
 
-    static func fetchPricing() async throws -> String {
-        try await fetchPage(pricingURL)
+    static func fetchPricing() async throws -> PricingPages {
+        async let openAI = fetchPage(openAIPricingURL.appendingPathExtension("md"))
+        async let gemini = fetchPage(geminiPricingURL.appendingPathExtension("md"))
+        return try await PricingPages(openAI: openAI, gemini: gemini)
     }
 
     static func fetchPage(_ url: URL) async throws -> String {
@@ -32,164 +40,100 @@ enum CodexConfigurationRefresh {
         return text
     }
 
-    static func applyingPricing(_ text: String, to original: CodexCreditConfiguration,
-                                now: Date = Date()) throws -> CodexCreditConfiguration {
+    static func applyingPricing(_ pages: PricingPages, to original: CodexModelConfiguration,
+                                now: Date = Date()) throws -> CodexModelConfiguration {
         let date = ISO8601DateFormatter().string(from: now).prefix(10).description
-        // Scope extraction to the table with explicit credit units and all three token columns.
-        let tables = captures(#"(?is)<table\b[^>]*>(.*?)</table>"#, text).map { $0[0] }
-        guard let table = tables.first(where: {
-            $0.contains("Credits per 1M tokens") && $0.contains("Cached input tokens") && $0.contains("Output Tokens")
-        }) else { throw RefreshError.invalidSource }
-        var parsed: [CodexCreditConfiguration.Model] = []
-        for row in captures(#"(?is)<tr\b[^>]*>(.*?)</tr>"#, table) {
-            let cells = captures(#"(?is)<td\b[^>]*>(.*?)</td>"#, row[0]).map { stripTags($0[0]) }
-            if cells.isEmpty { continue } // Header uses <th> cells.
-            if cells.count == 1, row[0].range(
-                of: #"(?i)<td\b[^>]*\scolspan\s*=\s*(?:"4"|'4'|4)(?=[\s>])"#, options: .regularExpression
-            ) != nil { continue } // The pricing table embeds full-width notes.
-            guard cells.count == 4 else { throw RefreshError.invalidSource }
-            // Text model IDs have a direct documented display-name → slug mapping.
-            // Image modality rows must not be flattened into text token rates.
-            let name = cells[0].lowercased()
-            guard !name.contains("("), !name.contains("image") else { continue }
-            let id = name.replacingOccurrences(of: " ", with: "-")
-            guard id.range(of: #"^[a-z0-9][a-z0-9.-]*$"#, options: .regularExpression) != nil else { continue }
-            let amounts = cells.dropFirst().compactMap { cell -> Double? in
-                guard cell.hasSuffix(" credits") else { return nil }
-                return Double(cell.replacingOccurrences(of: " credits", with: "").replacingOccurrences(of: ",", with: ""))
-            }
-            guard amounts.count == 3, !parsed.contains(where: { $0.id == id }) else { throw RefreshError.invalidSource }
-            parsed.append(.init(id: id, verifiedOn: date, rate: .init(input: amounts[0], cachedInput: amounts[1], output: amounts[2])))
-        }
-        guard !parsed.isEmpty else { throw RefreshError.invalidSource }
-        let speedRates = try speedMultipliers(in: text, pricedModels: parsed.map(\.id))
         var result = original.retainingCodexModels()
-        let allowed = Set(result.models.map(\.id) + (result.knownCodexModelIDs ?? []))
-        let updatedModels = parsed.filter { allowed.contains($0.id) }
-        guard !updatedModels.isEmpty else { throw RefreshError.invalidSource }
-        let fastIDs = Set(result.fastModels.map(\.id))
+        let geminiIDs = Set(CodexModelConfiguration.antigravityModels.map(\.id))
+        let openAIIDs = Set(result.models.map(\.id) + (result.knownCodexModelIDs ?? [])).subtracting(geminiIDs)
+        var prices = try openAIPrices(pages.openAI, matching: openAIIDs)
+        for id in geminiIDs {
+            prices[id] = try geminiPrice(pages.gemini, modelID: id)
+        }
         result.revision = max(original.revision, date)
-        for model in updatedModels {
-            if let index = result.models.firstIndex(where: { $0.id == model.id }) { result.models[index] = model }
+        for (id, rate) in prices.sorted(by: { $0.key < $1.key }) {
+            let model = CodexModelConfiguration.Model(id: id, verifiedOn: date, rate: rate)
+            if let index = result.models.firstIndex(where: { $0.id == id }) { result.models[index] = model }
             else { result.models.append(model) }
-            // A price row alone does not establish that Fast exists for this model.
-            if fastIDs.contains(model.id), let fast = speedRates.fast[model.id] {
-                let policy = CodexCreditConfiguration.FastPolicy(family: model.id, verifiedOn: date,
-                                                                 includedSubscription: fast.included, purchasedCredits: fast.purchased)
-                if let index = result.fastPolicies.firstIndex(where: { $0.family == model.id }) { result.fastPolicies[index] = policy }
-                else { result.fastPolicies.append(policy) }
-            }
-            if let ultrafast = speedRates.ultrafast[model.id] {
-                let policy = CodexCreditConfiguration.UltrafastPolicy(model: model.id, verifiedOn: date,
-                                                                      includedSubscription: ultrafast.included)
-                var policies = result.ultrafastPolicies ?? []
-                policies.removeAll { $0.model == model.id }
-                policies.append(policy)
-                result.ultrafastPolicies = policies
-            }
         }
-        // Retired models keep their dated historical reference rates. Project plan estimates
-        // are deliberately preserved: the official page does not publish fixed plan balances.
+        // Retired models keep their historical reference rates.
         result.pricingUpdatedAt = now
-        return try CodexCreditConfiguration.decode(JSONEncoder().encode(result))
+        return try CodexModelConfiguration.decode(JSONEncoder().encode(result))
     }
 
-    private typealias SpeedRates = [String: (included: Double, purchased: Double?)]
-
-    private static func speedMultipliers(in text: String, pricedModels: [String]) throws
-        -> (fast: SpeedRates, ultrafast: SpeedRates) {
-        // The two tables share column names. Match each speed label with its header.
-        let headingPrefix = #"(?m)^\h*(?:#{1,6}\h+)?"#
-        let headingSuffix = #"(?:\h+#+)?\h*"#
-        func groupedHeader(for speed: String) -> Range<String.Index>? {
-            let columns = #"\R\s*\|?\h*Model\h*\|\h*Included usage\h*\|\h*Credits / PAYG\h*\|?\h*\R"#
-            return text.range(of: headingPrefix + speed + headingSuffix + columns, options: .regularExpression)
-        }
-        if let fast = groupedHeader(for: "Fast") {
-            guard let ultrafast = groupedHeader(for: "Ultrafast") else { throw RefreshError.invalidSource }
-            return (
-                try parseSpeedRows(text[fast.upperBound...]),
-                try parseSpeedRows(text[ultrafast.upperBound...], requiresPurchased: false)
-            )
-        }
-        let legacyHeader = #"(?m)^\h*\|?\h*Speed mode\h*\|\h*Included subscription usage\h*\|\h*Purchased credits and Enterprise pay-as-you-go usage\h*\|?\h*\R"#
-        let ultrafastHeading = headingPrefix + "Ultrafast" + headingSuffix + "$"
-        guard let legacy = text.range(of: legacyHeader, options: .regularExpression),
-              text.range(of: ultrafastHeading, options: .regularExpression) == nil else {
-            throw RefreshError.invalidSource
-        }
-        return (try parseSpeedRows(text[legacy.upperBound...], legacyModels: pricedModels), [:])
-    }
-
-    private static func parseSpeedRows(
-        _ table: Substring, legacyModels: [String]? = nil, requiresPurchased: Bool = true
-    ) throws -> SpeedRates {
-        let lines = table.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
-            .lazy.map { $0.trimmingCharacters(in: .whitespaces) }
-        let body = lines.prefix { !$0.isEmpty && !$0.hasPrefix("#") && !$0.hasPrefix("</")
-            && !$0.hasPrefix("\\* ") && !$0.hasPrefix("* ") }
-        // Outer pipes are optional on each line. Preserve empty internal cells for validation.
-        func cells(in line: String) -> [String] {
-            var row = line[...]
-            if row.first == "|" { row = row.dropFirst() }
-            if row.last == "|" { row = row.dropLast() }
-            return row.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
-        }
-        func multiplier(_ cell: String) -> Double? {
-            guard cell.hasSuffix("x"), let value = Double(cell.dropLast()), value.isFinite, value >= 1 else { return nil }
-            return value
-        }
-        // A blank line ends a Markdown table. A speed row immediately after the gap
-        // means the table was split and accepting its first part would retain stale rates.
-        let remainder = lines.dropFirst(body.count)
-        if remainder.first?.isEmpty == true, let nextLine = remainder.first(where: { !$0.isEmpty }) {
-            let nextCells = cells(in: nextLine)
-            if nextCells.count >= 2, multiplier(nextCells[1]) != nil { throw RefreshError.invalidSource }
-        }
-
-        let rows = body.map(cells(in:))
-        guard let divider = rows.first, divider.count == 3,
-              divider.allSatisfy({ $0.range(of: #"^:?-+:?$"#, options: .regularExpression) != nil }) else {
-            throw RefreshError.invalidSource
-        }
-
-        var rates: SpeedRates = [:]
-        for cells in rows.dropFirst() {
-            guard cells.count == 3 else { throw RefreshError.invalidSource }
-            if legacyModels != nil && cells[0] != "Fast" { continue }
-            // Ultrafast purchased-credit rates can depend on time or plan.
-            // Local rollouts only support estimates of included usage.
-            let purchased = requiresPurchased ? multiplier(cells[2]) : nil
-            guard let included = multiplier(cells[1]), !requiresPurchased || purchased != nil else {
+    private static func openAIPrices(_ text: String, matching modelIDs: Set<String>) throws -> [String: CodexModelConfiguration.Rate] {
+        // Standard has separate short/long columns for flagship models and one rate for older models.
+        guard text.contains("Prices per 1M tokens."),
+              let standard = captures(#"(?ms)^### Standard pricing data[ \t]*\R(.*?)(?=^#{1,3} |\z)"#, text).first?.first
+        else { throw RefreshError.invalidSource }
+        var prices: [String: CodexModelConfiguration.Rate] = [:]
+        for table in captures(#"(?m)((?:^[ \t]*\|[^\r\n]*(?:\r?\n|\z))+)"#, standard) {
+            let rows = table[0].split(whereSeparator: \.isNewline).map { line in
+                line.trimmingCharacters(in: .whitespaces)
+                    .trimmingCharacters(in: CharacterSet(charactersIn: "|"))
+                    .split(separator: "|", omittingEmptySubsequences: false)
+                    .map { $0.trimmingCharacters(in: .whitespaces) }
+            }
+            guard rows.count >= 3, let header = rows.first, header.first == "Model",
+                  let input = header.firstIndex(of: "Short context input") ?? header.firstIndex(of: "Input"),
+                  let output = header.firstIndex(of: "Short context output") ?? header.firstIndex(of: "Output"),
+                  let cache = header.firstIndex(of: "Short context cached input") ?? header.firstIndex(of: "Cached input"),
+                  rows[1].count == header.count, rows[1].allSatisfy({ $0 == "---" }) else {
                 throw RefreshError.invalidSource
             }
-            let ids = legacyModels ?? cells[0]
-                .replacingOccurrences(of: #"(?i)<br\s*/?>"#, with: "\n", options: .regularExpression)
-                .components(separatedBy: "\n").map {
-                    $0.trimmingCharacters(in: .whitespaces).lowercased().replacingOccurrences(of: " ", with: "-")
-                }
-            for id in ids {
-                guard id.range(of: #"^[a-z0-9][a-z0-9.-]*$"#, options: .regularExpression) != nil,
-                      rates[id] == nil else { throw RefreshError.invalidSource }
-                rates[id] = (included, purchased)
+            for cells in rows.dropFirst(2) {
+                guard cells.count == header.count else { throw RefreshError.invalidSource }
+                guard let id = cells[0].split(whereSeparator: \.isWhitespace).first.map(String.init),
+                      modelIDs.contains(id) else { continue }
+                let cachedInput = usdPrice(cells[cache])
+                guard prices[id] == nil, let inputPrice = usdPrice(cells[input]),
+                      let outputPrice = usdPrice(cells[output]),
+                      cachedInput != nil || ["-", "—"].contains(cells[cache]) else { throw RefreshError.invalidSource }
+                prices[id] = .init(input: inputPrice, cachedInput: cachedInput, output: outputPrice)
             }
         }
-        guard !rates.isEmpty else { throw RefreshError.invalidSource }
-        return rates
+        guard !prices.isEmpty else { throw RefreshError.invalidSource }
+        return prices
     }
 
-    static func validatedCatalog(_ models: [CodexCreditConfiguration.CatalogModel]) throws -> [CodexCreditConfiguration.CatalogModel] {
-        guard !models.isEmpty, CodexCreditConfiguration.hasValidCatalogEntries(models) else { throw RefreshError.invalidCatalog }
+    private static func geminiPrice(_ text: String, modelID: String) throws -> CodexModelConfiguration.Rate {
+        let id = NSRegularExpression.escapedPattern(for: modelID)
+        guard let section = captures(#"(?ms)^## [^\r\n]+\{% id="\#(id)" %\}[ \t]*\R(.*?)(?=^## |\z)"#, text).first?.first,
+              let standard = captures(#"(?s)\{% tab title="Standard" %\}(.*?)\{% /tab %\}"#, section).first?.first,
+              let table = captures(#"(?s)\{% table %\}(.*?)\{% /table %\}"#, standard).first?.first
+        else { throw RefreshError.invalidSource }
+        let rows = table.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .split(separator: "---")
+            .map { row in row.filter { $0.hasPrefix("* ") }.map { String($0.dropFirst(2)) } }
+        func paidPrice(_ label: String) -> Double? {
+            let matches = rows.filter { $0.first == label }
+            guard matches.count == 1, matches[0].count == 3 else { return nil }
+            return usdPrice(matches[0][2])
+        }
+        guard rows.first == ["Feature", "Free Tier", "Paid Tier, per 1M tokens in USD"],
+              let input = paidPrice("Input price"), let output = paidPrice("Output price (including thinking tokens)"),
+              let cache = paidPrice("Context caching price") else { throw RefreshError.invalidSource }
+        return .init(input: input, cachedInput: cache, output: output)
+    }
+
+    private static func usdPrice(_ value: String) -> Double? {
+        guard value.range(of: #"^\$[0-9]+(?:\.[0-9]+)?$"#, options: .regularExpression) != nil else { return nil }
+        return Double(value.dropFirst())
+    }
+
+    static func validatedCatalog(_ models: [CodexModelConfiguration.CatalogModel]) throws -> [CodexModelConfiguration.CatalogModel] {
+        guard !models.isEmpty, CodexModelConfiguration.hasValidCatalogEntries(models) else { throw RefreshError.invalidCatalog }
         return models
     }
 
-    static func listModels() async throws -> [CodexCreditConfiguration.CatalogModel] {
+    static func listModels() async throws -> [CodexModelConfiguration.CatalogModel] {
         let startedAt = Date()
         let client = CodexAppServerClient(clientName: "codex_island_catalog")
         defer { client.stop() }
         return try await withTaskCancellationHandler(operation: {
             try await client.start()
-            var models: [CodexCreditConfiguration.CatalogModel] = []
+            var models: [CodexModelConfiguration.CatalogModel] = []
             var cursor: String?
             var seen = Set<String>()
             repeat {
@@ -224,8 +168,8 @@ enum CodexConfigurationRefresh {
 
     /// Some CLI catalogs include bundled fallback models. A newer remote catalog
     /// bounds picker availability; prices and historical usage never establish it.
-    static func reconcileCatalog(_ models: [CodexCreditConfiguration.CatalogModel], cacheData: Data?,
-                                 newerThan date: Date, now: Date = Date()) -> [CodexCreditConfiguration.CatalogModel] {
+    static func reconcileCatalog(_ models: [CodexModelConfiguration.CatalogModel], cacheData: Data?,
+                                 newerThan date: Date, now: Date = Date()) -> [CodexModelConfiguration.CatalogModel] {
         struct Cache: Decodable {
             struct Model: Decodable { let slug: String; let visibility: String }
             let fetched_at: String
@@ -252,9 +196,5 @@ enum CodexConfigurationRefresh {
         return regex.matches(in: text, range: NSRange(location: 0, length: ns.length)).map { match in
             (1..<match.numberOfRanges).map { ns.substring(with: match.range(at: $0)) }
         }
-    }
-    private static func stripTags(_ value: String) -> String {
-        value.replacingOccurrences(of: #"<[^>]+>"#, with: "", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
