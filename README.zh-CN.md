@@ -8,7 +8,7 @@ Codex 的账户、用量和会话索引来自本机 `codex app-server` 的只读
 
 ## 模型数据自动更新
 
-在岛内打开「模型评分与价格」。应用读取 OpenAI 和 Google 的标准 API 美元价格、本地 Codex `model/list` 目录和 Artificial Analysis（AA）评分，不调用模型。默认每 **7 天**更新，可在设置中改为 1～365 天，也可「立即刷新」。应用在启动、唤醒和运行期间每分钟检查是否到期。自动刷新失败后，下次仍按设置的周期执行，重启沿用原计划。提前手动刷新成功会重新计算周期，失败则保留原定日期。
+在岛内打开「模型评分与价格」。应用读取 OpenAI 和 Google 的标准 API 美元价格、本地 Codex `model/list` 目录和 Artificial Analysis（AA）评分，不调用模型。可在设置中选择 1～365 天的更新周期，也可「立即刷新」。应用在启动、唤醒和运行期间每分钟检查是否到期。自动刷新失败后，下次仍按设置的周期执行，重启沿用原计划。提前手动刷新成功会重新计算周期，失败则保留原定日期。
 
 可写配置位于 `~/Library/Application Support/CodexIsland/CodexConfiguration.json`，保存模型目录、官方费率、AA 评分和更新周期。模型名单来自当前账号的 Codex 目录。内置费率提供首次运行的数据，也会在升级时补齐缺失的费率。刷新失败时保留上次有效数据。
 
@@ -18,7 +18,7 @@ Codex 的账户、用量和会话索引来自本机 `codex app-server` 的只读
 
 ### 收起态
 
-| 静默状态 | Token 消耗中 |
+| 空闲 | Token 消耗中 |
 | :---: | :---: |
 | ![x-island 收起态](docs/images/ui/compact.png) | ![x-island Token 消耗动效状态](docs/images/ui/compact-consuming.png) |
 
@@ -27,6 +27,12 @@ Codex 的账户、用量和会话索引来自本机 `codex app-server` 的只读
 ![x-island 展开态总览](docs/images/ui/dashboard.png)
 
 > 截图由内置离屏预览生成，额度、用量、套餐、日期和会话内容均为演示数据。
+
+### 模型评分与价格
+
+![AA 评分与每百万词元的 API 美元价格](docs/images/ui/model-info.png)
+
+应用内的 AA 评分和 API 价格默认每 **7 天**自动刷新一次。
 
 ### 设置
 

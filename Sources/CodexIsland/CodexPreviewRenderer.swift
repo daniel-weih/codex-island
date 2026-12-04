@@ -16,7 +16,7 @@ enum CodexPreviewRenderer {
             "CODEX_ISLAND_PREVIEW_AVATAR_PATH"
         ].flatMap { path in
             try? Data(contentsOf: URL(fileURLWithPath: path))
-        }
+        } ?? defaultPreviewAvatarData()
 
         let snapshot = CodexSnapshot(
             connection: .connected,
@@ -316,8 +316,11 @@ enum CodexPreviewRenderer {
             width: IslandLayout.expandedWidth,
             height: IslandLayout.expandedBodyHeight(for: .dashboard, isActivityChartExpanded: true) + geometry.topRegionHeight
         )
+        var idleSnapshot = snapshot
+        idleSnapshot.hasRunningSession = false
+        idleSnapshot.recentThreads.removeAll { $0.executionState == .running }
         try render(
-            snapshot: snapshot,
+            snapshot: idleSnapshot,
             displayGeometry: geometry,
             expanded: false,
             size: CGSize(
@@ -858,22 +861,7 @@ enum CodexPreviewRenderer {
             activityChartExpanded: false, previewAgyLocalUsage: fullAgyUsage
         )
 
-        var configurationPreview = CodexModelConfiguration.bundled
-        configurationPreview?.catalog = [
-            .init(id: "gpt-6-astra", displayName: "GPT-6 Astra", reasoningEfforts: ["high"], serviceTiers: ["priority"]),
-            .init(id: "gpt-5.6-sol", displayName: "GPT-5.6 Sol", reasoningEfforts: ["high"], serviceTiers: ["priority"]),
-            .init(id: "gpt-5.6-terra", displayName: "GPT-5.6 Terra", reasoningEfforts: ["high"], serviceTiers: []),
-            .init(id: "gpt-6.1-terra", displayName: "GPT-6.1 Terra", reasoningEfforts: ["high", "max"], serviceTiers: []),
-            .init(id: "gpt-6.1-sol", displayName: "GPT-6.1 Sol", reasoningEfforts: ["high", "max"], serviceTiers: ["priority"]),
-            .init(id: "gpt-6-sol", displayName: "GPT-6 Sol", reasoningEfforts: ["high"], serviceTiers: ["priority"]),
-            .init(id: "gpt-5.6-luna", displayName: "GPT-5.6 Luna", reasoningEfforts: ["high"], serviceTiers: []),
-            .init(id: "gpt-6-luna", displayName: "GPT-6 Luna", reasoningEfforts: ["high"], serviceTiers: [])
-        ]
-        configurationPreview?.pricingUpdatedAt = Date()
-        configurationPreview?.catalogUpdatedAt = Date()
-        if let path = ProcessInfo.processInfo.environment["CODEX_ISLAND_PREVIEW_CONFIGURATION_PATH"] {
-            configurationPreview = try CodexModelConfiguration.decode(Data(contentsOf: URL(fileURLWithPath: path)))
-        }
+        let configurationPreview = try previewConfiguration()
         let configurationService = CodexConfigurationService(persistenceEnabled: false, initialConfiguration: configurationPreview)
         for language in [IslandLanguagePreference.chinese, .english] {
             for page in [IslandPage.islandSettings, .modelInformation] {
@@ -945,6 +933,63 @@ enum CodexPreviewRenderer {
         }
 
         return outputURLs
+    }
+
+    private static func defaultPreviewAvatarData() -> Data? {
+        guard let logo = AppResources.openAIBlossom else { return nil }
+        let size = IslandLayout.accountAvatarSize
+        let avatar = Image(nsImage: logo)
+            .resizable()
+            .interpolation(.high)
+            .scaledToFit()
+            .frame(width: size, height: size)
+            .background(Color(red: 0.07, green: 0.17, blue: 0.14), in: Circle())
+        let renderer = ImageRenderer(content: avatar)
+        renderer.scale = 2
+        return renderer.nsImage?.tiffRepresentation
+    }
+
+    private static func previewConfiguration() throws -> CodexModelConfiguration? {
+        if let path = ProcessInfo.processInfo.environment["CODEX_ISLAND_PREVIEW_CONFIGURATION_PATH"] {
+            return try CodexModelConfiguration.decode(Data(contentsOf: URL(fileURLWithPath: path)))
+        }
+        guard var configuration = CodexModelConfiguration.bundled else { return nil }
+        configuration.catalog = [
+            .init(id: "gpt-6.2-astra", displayName: "GPT-6.2-Astra", reasoningEfforts: ["high", "max"], serviceTiers: ["priority"]),
+            .init(id: "gpt-6.2-sol", displayName: "GPT-6.2-Sol", reasoningEfforts: ["high", "max"], serviceTiers: ["priority"]),
+            .init(id: "gpt-6.1-terra", displayName: "GPT-6.1 Terra", reasoningEfforts: ["high", "max"], serviceTiers: []),
+            .init(id: "gpt-6-luna", displayName: "GPT-6-Luna", reasoningEfforts: ["high", "max"], serviceTiers: []),
+            .init(id: "gpt-6-astra", displayName: "GPT-6-Astra", reasoningEfforts: ["high"], serviceTiers: ["priority"]),
+            .init(id: "gpt-6.1-sol", displayName: "GPT-6.1-Sol", reasoningEfforts: ["high"], serviceTiers: ["priority"]),
+            .init(id: "gpt-6-sol", displayName: "GPT-6-Sol", reasoningEfforts: ["high"], serviceTiers: ["priority"]),
+            .init(id: "gpt-5.6-luna", displayName: "GPT-5.6-Luna", reasoningEfforts: ["high"], serviceTiers: [])
+        ]
+
+        // Use a fixed score snapshot for documentation, independent of the local account's cache.
+        let indexVersion = "v5.0.2"
+        let efforts = ["max", "xhigh", "high", "medium", "low", "none"]
+        let rows: [(model: String, scores: [Double?])] = [
+            ("gpt-6.2-astra", [62.2, 61.8, 60.3, 57.0, 45.7, nil]),
+            ("gpt-6.2-sol", [57.3, 55.6, 54.8, 52.4, 40.6, nil]),
+            ("gpt-6.1-terra", [51.4, 45.3, 42.5, 38.1, 29.4, 30.5]),
+            ("gpt-6-luna", [27.9, 23.5, 21.5, 18.5, 9.7, 9.4]),
+            ("gemini-4-neon", [nil, 61.5, 59.8, 54.9, 44.1, nil]),
+            ("gemini-4-carbon", [nil, nil, 60.1, 58.4, 54.2, nil]),
+            ("gemini-4-hydrogen", [nil, 54.1, 51.0, 41.1, 26.9, nil])
+        ]
+        configuration.aaIndexVersion = indexVersion
+        configuration.aaScores = rows.flatMap { row in
+            zip(efforts, row.scores).compactMap { effort, score -> CodexModelConfiguration.AAScore? in
+                guard let score else { return nil }
+                return .init(model: row.model, effort: effort, score: score, version: indexVersion,
+                             source: CodexArtificialAnalysis.modelsURL.absoluteString + "/")
+            }
+        }
+        let snapshotDate = ISO8601DateFormatter().date(from: "2026-12-04T06:54:00Z")
+        configuration.aaUpdatedAt = snapshotDate
+        configuration.catalogUpdatedAt = snapshotDate
+        configuration.pricingUpdatedAt = snapshotDate
+        return configuration
     }
 
     private static func previewDailyUsageBuckets(now: Date = Date()) -> [DailyUsageBucket] {
@@ -1144,7 +1189,7 @@ enum CodexPreviewRenderer {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         return AgyUsageState(groups: try? decoder.decode([AgyQuotaGroup].self, from: Data(json.utf8)),
-                             account: AgyAccount(email: "alex@example.test", plan: "Google AI Pro"))
+                             account: AgyAccount(email: "Daniel@example.test", plan: "Google AI Pro"))
     }()
 
     /// AppKit-backed scroll views and editable controls are omitted by

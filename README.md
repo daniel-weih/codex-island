@@ -8,7 +8,7 @@ Codex account details, usage, and the thread index come from read-only endpoints
 
 ## Automatic model data updates
 
-Open **Model scores & prices** in the island. The app reads standard USD API prices from OpenAI and Google, the local Codex `model/list` catalog, and Artificial Analysis (AA) scores without calling a model. In island settings, you can change the default **7 days** to any interval from 1 to 365 days or select **Refresh now**. The app checks at launch, on wake, and once a minute while running. A failed scheduled refresh starts the next configured interval, which survives a restart. An early manual refresh starts a new interval on success and preserves the existing schedule on failure.
+Open **Model scores & prices** in the island. The app reads standard USD API prices from OpenAI and Google, the local Codex `model/list` catalog, and Artificial Analysis (AA) scores without calling a model. In island settings, you can choose a refresh interval from 1 to 365 days or select **Refresh now**. The app checks at launch, on wake, and once a minute while running. A failed scheduled refresh starts the next configured interval, which survives a restart. An early manual refresh starts a new interval on success and preserves the existing schedule on failure.
 
 The writable configuration in `~/Library/Application Support/CodexIsland/CodexConfiguration.json` stores the model catalog, official rates, AA scores, and the refresh schedule. Model availability comes from the account’s Codex catalog. Bundled rates provide defaults on first launch and fill gaps on upgrade. Failed refreshes retain the last valid data.
 
@@ -27,6 +27,12 @@ The former reset-announcement analysis feature has been removed. The dashboard s
 ![x-island expanded dashboard](docs/images/ui/dashboard.en.png)
 
 > The built-in offscreen renderer uses demonstration data for limits, usage, plans, dates, and conversations.
+
+### Model scores & prices
+
+![AA scores and USD API prices per million tokens](docs/images/ui/model-info.en.png)
+
+In the app, AA scores and API prices refresh automatically every **7 days** by default.
 
 ### Settings
 
